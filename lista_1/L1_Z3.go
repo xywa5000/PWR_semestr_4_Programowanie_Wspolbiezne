@@ -38,8 +38,8 @@ const (
 var startTime time.Time
 var wg sync.WaitGroup
 var tracesChannel = make(chan []Trace, NrOfTravelers)
-var occupied = make(map[Position]int) // Mapa zajętych pól
-var mutex sync.Mutex // Mutex do synchronizacji dostępu do mapy
+var occupied = make(map[Position]bool) // Mapa zajętych pól
+var mutex sync.Mutex                   // Mutex do synchronizacji dostępu do mapy
 
 func move(position *Position, dx, dy int) {
 	position.X = (position.X + dx + BoardWidth) % BoardWidth
@@ -49,40 +49,43 @@ func move(position *Position, dx, dy int) {
 func isPositionOccupied(position Position) bool {
 	mutex.Lock()
 	defer mutex.Unlock()
-	_, exists := occupied[position]
-	return exists
+	return occupied[position]
 }
 
-func setPositionOccupied(position Position, travelerID int) {
+func setPositionOccupied(position Position, occupiedState bool) {
 	mutex.Lock()
 	defer mutex.Unlock()
-	occupied[position] = travelerID
+	occupied[position] = occupiedState
+}
+
+func findUnoccupiedPosition() Position {
+	for {
+		pos := Position{X: rand.Intn(BoardWidth), Y: rand.Intn(BoardHeight)}
+		if !isPositionOccupied(pos) {
+			setPositionOccupied(pos, true)
+			return pos
+		}
+	}
 }
 
 func traveler(id int, seed int64, symbol rune) {
 	defer wg.Done()
 	rand.Seed(seed)
+	position := findUnoccupiedPosition()
 	traveler := Traveler{
-		ID:     id,
-		Symbol: symbol,
-		Position: Position{
-			X: rand.Intn(BoardWidth),
-			Y: rand.Intn(BoardHeight),
-		},
-		Steps: MinSteps + rand.Intn(MaxSteps-MinSteps+1),
+		ID:       id,
+		Symbol:   symbol,
+		Position: position,
+		Steps:    MinSteps + rand.Intn(MaxSteps-MinSteps+1),
 	}
 
-	// Zajmujemy początkową pozycję
-	setPositionOccupied(traveler.Position, traveler.ID)
-
-	traces := []Trace{{
+	traces := []Trace{ {
 		Timestamp: time.Since(startTime),
 		ID:        traveler.ID,
 		Position:  traveler.Position,
 		Symbol:    traveler.Symbol,
-	}}
-
-	time.Sleep(time.Millisecond * 50) // Czekanie na synchronizację
+	} }
+	time.Sleep(time.Millisecond * 50)
 
 	for i := 0; i < traveler.Steps; i++ {
 		time.Sleep(MinDelay + time.Duration(rand.Intn(int(MaxDelay-MinDelay))))
@@ -90,24 +93,21 @@ func traveler(id int, seed int64, symbol rune) {
 		var newPosition Position
 		switch rand.Intn(4) {
 		case 0:
-			newPosition = Position{X: traveler.Position.X, Y: traveler.Position.Y - 1} // Up
+			newPosition = Position{X: traveler.Position.X, Y: traveler.Position.Y - 1}
 		case 1:
-			newPosition = Position{X: traveler.Position.X, Y: traveler.Position.Y + 1} // Down
+			newPosition = Position{X: traveler.Position.X, Y: traveler.Position.Y + 1}
 		case 2:
-			newPosition = Position{X: traveler.Position.X - 1, Y: traveler.Position.Y} // Left
+			newPosition = Position{X: traveler.Position.X - 1, Y: traveler.Position.Y}
 		case 3:
-			newPosition = Position{X: traveler.Position.X + 1, Y: traveler.Position.Y} // Right
+			newPosition = Position{X: traveler.Position.X + 1, Y: traveler.Position.Y}
 		}
 
-		// Zapewniamy, że nowa pozycja nie wychodzi poza granice planszy
 		move(&newPosition, 0, 0)
 		
-		// Sprawdzanie, czy nowe pole jest zajęte
 		if !isPositionOccupied(newPosition) {
-			// Zaktualizowanie pozycji, jeśli nie jest zajęta
-			occupied[traveler.Position] = 0 // Zwolnienie poprzedniego pola
+			setPositionOccupied(traveler.Position, false) // Zwolnienie pola
 			traveler.Position = newPosition
-			setPositionOccupied(traveler.Position, traveler.ID)
+			setPositionOccupied(traveler.Position, true)  // Zajęcie nowego pola
 		}
 
 		traces = append(traces, Trace{
@@ -133,18 +133,22 @@ func printer() {
 }
 
 func main() {
-	fmt.Printf("-1 %d %d %d\n", NrOfTravelers, BoardWidth, BoardHeight)
-	startTime = time.Now()
+	if BoardHeight * BoardWidth < NrOfTravelers {
+		fmt.Printf("Niepoprawna liczba podroznikow!")
+	} else {
+		fmt.Printf("-1 %d %d %d\n", NrOfTravelers, BoardWidth, BoardHeight)
+		startTime = time.Now()
 
-	wg.Add(NrOfTravelers + 1)
-	go printer()
+		wg.Add(NrOfTravelers + 1)
+		go printer()
 
-	symbol := 'A'
-	for i := 0; i < NrOfTravelers; i++ {
-		go traveler(i, time.Now().UnixNano()+int64(i), symbol)
-		symbol++
+		symbol := 'A'
+		for i := 0; i < NrOfTravelers; i++ {
+			go traveler(i, time.Now().UnixNano()+int64(i), symbol)
+			symbol++
+		}
+
+		wg.Wait()
+		close(tracesChannel)
 	}
-
-	wg.Wait()
-	close(tracesChannel)
 }
