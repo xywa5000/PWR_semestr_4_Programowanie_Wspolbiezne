@@ -26,13 +26,13 @@ type Traveler struct {
 }
 
 const (
-	NrOfTravelers = 5
+	NrOfTravelers = 15
 	MinSteps      = 5
 	MaxSteps      = 10
-	MinDelay      = 100 * time.Millisecond
-	MaxDelay      = 500 * time.Millisecond
-	BoardWidth    = 5
-	BoardHeight   = 5
+	MinDelay      = 10 * time.Millisecond
+	MaxDelay      = 50 * time.Millisecond
+	BoardWidth    = 15
+	BoardHeight   = 15
 )
 
 var startTime time.Time
