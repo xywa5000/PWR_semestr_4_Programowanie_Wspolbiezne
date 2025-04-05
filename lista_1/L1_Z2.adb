@@ -7,18 +7,18 @@ procedure Travelers is
 
    -- Travelers moving on the board
 
-   Nr_Of_Travelers : constant Integer := 6;
+   Nr_Of_Travelers : constant Integer := 15;
 
    Min_Steps : constant Integer := 10;
    Max_Steps : constant Integer := 15;
 
-   Min_Delay : constant Duration := 0.15;
-   Max_Delay : constant Duration := 0.25;
+   Min_Delay : constant Duration := 0.05;
+   Max_Delay : constant Duration := 0.15;
 
    -- 2D Board with torus topology
 
-   Board_Width  : constant Integer := 3;
-   Board_Height : constant Integer := 3;
+   Board_Width  : constant Integer := 15;
+   Board_Height : constant Integer := 15;
 
    -- Timing
 
@@ -90,6 +90,14 @@ procedure Travelers is
          Flag, Time_Stamp);
       if Flag then
          Position.Y := (Position.Y + 1) mod Board_Height;
+      else
+         delay Max_Delay;
+         Board.moveOnBoard
+            (Position.X, (Position.Y + 1) mod Board_Height, Position.X, Position.Y,
+            Flag, Time_Stamp);
+         if Flag then
+            Position.Y := (Position.Y + 1) mod Board_Height;
+         end if;
       end if;
    end Move_Down;
 
@@ -101,6 +109,14 @@ procedure Travelers is
          Position.X, Position.Y, Flag, Time_Stamp);
       if Flag then
          Position.Y := (Position.Y + Board_Height - 1) mod Board_Height;
+      else
+         delay Max_Delay;
+         Board.moveOnBoard
+            (Position.X, (Position.Y + Board_Height - 1) mod Board_Height,
+            Position.X, Position.Y, Flag, Time_Stamp);
+         if Flag then
+            Position.Y := (Position.Y + Board_Height - 1) mod Board_Height;
+         end if;
       end if;
    end Move_Up;
 
@@ -113,6 +129,14 @@ procedure Travelers is
          Flag, Time_Stamp);
       if Flag then
          Position.X := (Position.X + 1) mod Board_Width;
+      else
+         delay Max_Delay;
+         Board.moveOnBoard
+            ((Position.X + 1) mod Board_Width, Position.Y, Position.X, Position.Y,
+            Flag, Time_Stamp);
+         if Flag then
+            Position.X := (Position.X + 1) mod Board_Width;
+         end if;
       end if;
    end Move_Right;
 
@@ -124,6 +148,14 @@ procedure Travelers is
          Position.X, Position.Y, Flag, Time_Stamp);
       if Flag then
          Position.X := (Position.X + Board_Width - 1) mod Board_Width;
+      else
+         delay Max_Delay;
+         Board.moveOnBoard
+            ((Position.X + Board_Width - 1) mod Board_Width, Position.Y,
+            Position.X, Position.Y, Flag, Time_Stamp);
+         if Flag then
+            Position.X := (Position.X + Board_Width - 1) mod Board_Width;
+         end if;
       end if;
    end Move_Left;
 
@@ -255,6 +287,11 @@ procedure Travelers is
          -- do action ...
          Make_Step;
          Time_Stamp := Traveler.Last_Time_Stamp;
+         if not Traveler.Flag then
+            Traveler.Symbol := Character'Val(Character'Pos(Traveler.Symbol) + 32);
+            Store_Trace;
+            exit;
+         end if;
          Store_Trace;
       end loop;
       Printer.Report (Traces);
