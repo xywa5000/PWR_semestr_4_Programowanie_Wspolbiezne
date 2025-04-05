@@ -254,8 +254,8 @@ procedure Travelers is
          delay Min_Delay + (Max_Delay - Min_Delay) * Duration (Random (G));
          -- do action ...
          Make_Step;
-         Store_Trace;
          Time_Stamp := Traveler.Last_Time_Stamp;
+         Store_Trace;
       end loop;
       Printer.Report (Traces);
    end Traveler_Task_Type;
