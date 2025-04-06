@@ -27,8 +27,8 @@ type Traveler struct {
 
 const (
         NrOfTravelers = 15
-        MinSteps      = 15
-        MaxSteps      = 50
+        MinSteps      = 10
+        MaxSteps      = 100
         MinDelay      = 10 * time.Millisecond
         MaxDelay      = 50 * time.Millisecond
         BoardWidth    = 15
