@@ -8,8 +8,8 @@ import (
 )
 
 // Przydział id
-// (0; NrOfTravelers - 1) 				-> travelers
-// (NrOfTravelers; NrOfWildlings - 1) 	-> wildlings
+// (0; NrOfTravelers - 1)         		-> travelers
+// (NrOfTravelers; NrOfWildlings - 1)   -> wildlings
 
 type Position struct {
 	X, Y int
@@ -38,50 +38,54 @@ type Wildling struct {
 
 // Typ żądania dla goroutine pola
 type FieldRequest struct {
-	Type     string
-	Position Position // Pozycja, której dotyczy żądanie (zazwyczaj własna pozycja pola)
-	ClientID int      // ID klienta wysyłającego żądanie (np. ID podróżnika lub sąsiedniego pola)
-	Symbol   rune     // Dodatkowe dane, np. symbol podróżnika
-	RespCh   chan FieldResponse
+	Type        string
+	Position    Position // Pozycja, której dotyczy żądanie (zazwyczaj własna pozycja pola)
+	ClientID    int      // ID klienta wysyłającego żądanie (np. ID podróżnika lub sąsiedniego pola)
+	Symbol      rune     // Dodatkowe dane, np. symbol podróżnika
+	RespCh      chan FieldResponse
 	NewPosition Position // Dla żądania zmiany pozycji
 }
 
 // Typ odpowiedzi od goroutine pola
 type FieldResponse struct {
-	Occupied bool
-	Success  bool // Czy operacja się powiodła (np. ruch)
+	Success    bool // Czy operacja się powiodła (np. ruch)
+	OccupantID int  // ID aktualnego okupanta pola (jeśli zajęte)
 }
 
 const (
 	// Travelers
-	NrOfTravelers = 10
-	MinSteps      = 10
-	MaxSteps      = 100
-	MinDelay      = 10 * time.Millisecond
-	MaxDelay      = 50 * time.Millisecond
+	NrOfTravelers    = 10
+	MinSteps         = 10
+	MaxSteps         = 100
+	MinDelay         = 10 * time.Millisecond
+	MaxDelay         = 50 * time.Millisecond
 	// Wildling
-	NrOfWildlings    = 10
-	MinTime          = 100 * time.Millisecond
-	MaxTime          = 500 * time.Millisecond
-	SpawnProbability = 0.5
-	SpawnInterval    = 100 * time.Millisecond
+	NrOfWildlings     = 10
+	MinTime           = 100 * time.Millisecond
+	MaxTime           = 500 * time.Millisecond
+	SpawnProbability  = 0.5
+	SpawnInterval     = 100 * time.Millisecond
 	// Board
 	BoardWidth  = 10
 	BoardHeight = 10
+	// Field
+	MaxMoveAttempts  = 3 // Dodana zmienna określająca liczbę prób wejścia
+	MoveBlockedWildling = -1 // Kod błędu: ruch zablokowany przez dzikiego lokatora
+	MoveBlockedTraveler = -2 // Kod błędu: ruch zablokowany przez innego podróżnika
+	MoveBlockedError	= -3 // Kod błędu: nieznany błąd
 )
 
 var startTime time.Time
 var wg sync.WaitGroup
 var tracesChannel = make(chan []Trace, NrOfTravelers+NrOfWildlings)
 var board = make([][]*Field, BoardHeight) // Deklaracja bez inicjalizacji w init()
-var nextWildlingSymbol rune = '0'         // Symbol dla następnego dzikiego lokatora
 
 // Struktura reprezentująca pole i jego "wątek"
 type Field struct {
-	Position Position
-	occupied bool
+	Position   Position
+	occupied   bool
 	occupantID int
-	requestCh chan FieldRequest
+	requestCh  chan FieldRequest
 }
 
 // Funkcja obsługująca logikę pojedynczego pola (serwer)
@@ -89,14 +93,20 @@ func (f *Field) run() {
 	for req := range f.requestCh {
 		switch req.Type {
 		case "isOccupied":
-			req.RespCh <- FieldResponse{Occupied: f.occupied}
+			occupied := f.occupied
+			occupantID := f.occupantID
+			if occupied {
+				req.RespCh <- FieldResponse{Success: false, OccupantID: occupantID}
+			} else {
+				req.RespCh <- FieldResponse{Success: true}
+			}
 		case "tryOccupy":
 			if !f.occupied {
 				f.occupied = true
 				f.occupantID = req.ClientID
-				req.RespCh <- FieldResponse{Occupied: false, Success: true}
+				req.RespCh <- FieldResponse{Success: true, OccupantID: req.ClientID}
 			} else {
-				req.RespCh <- FieldResponse{Occupied: true, Success: false}
+				req.RespCh <- FieldResponse{Success: false, OccupantID: f.occupantID}
 			}
 		case "tryLeave":
 			if f.occupied && f.occupantID == req.ClientID {
@@ -141,22 +151,33 @@ func findUnoccupiedPosition(clientID int) Position {
 	}
 }
 
-func tryMoveTraveler(traveler *Traveler, newPosition Position) bool {
-	// Zapytaj docelowe pole o możliwość zajęcia
-	respNew := sendFieldRequest(board[newPosition.Y][newPosition.X], "tryOccupy", traveler.ID, Position{})
-	if respNew.Success {
-		// Spróbuj opuścić bieżące pole
-		respCurrent := sendFieldRequest(board[traveler.Position.Y][traveler.Position.X], "tryLeave", traveler.ID, Position{})
-		if respCurrent.Success {
-			traveler.Position = newPosition
-			return true
+func tryMoveTraveler(traveler *Traveler, newPosition Position) int {
+	for attempt := 0; attempt < MaxMoveAttempts; attempt++ {
+		// Spróbuj zająć docelowe pole
+		respNew := sendFieldRequest(board[newPosition.Y][newPosition.X], "tryOccupy", traveler.ID, Position{})
+		if respNew.Success {
+			// Spróbuj opuścić bieżące pole
+			respCurrent := sendFieldRequest(board[traveler.Position.Y][traveler.Position.X], "tryLeave", traveler.ID, Position{})
+			if respCurrent.Success {
+				traveler.Position = newPosition
+				return 1 // Ruch udany
+			} else {
+				// Jeśli nie udało się opuścić bieżącego pola, zwolnij zajęte nowe pole
+				sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", traveler.ID, Position{})
+				return MoveBlockedError // Nie można było opuścić starej pozycji
+			}
+		} else if respNew.OccupantID >= NrOfTravelers {
+			// Pole zajęte przez dzikiego lokatora
+			return MoveBlockedWildling
+		} else if respNew.OccupantID < NrOfTravelers {
+			// Pole zajęte przez innego podróżnika, spróbuj ponownie po krótkiej przerwie
+			time.Sleep(MaxDelay)
 		} else {
-			// Jeśli nie udało się opuścić bieżącego pola, zwolnij zajęte nowe pole
-			sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", traveler.ID, Position{})
-			return false
+			// Inny nieznany przypadek
+			return MoveBlockedError
 		}
 	}
-	return false
+	return MoveBlockedTraveler // Nie udało się zająć pola po wszystkich próbach - blokuje je podróżnik
 }
 
 func traveler(id int, seed int64, symbol rune) {
@@ -195,32 +216,31 @@ func traveler(id int, seed int64, symbol rune) {
 
 		move(&newPosition, 0, 0)
 
-		if tryMoveTraveler(&traveler, newPosition) {
+		result := tryMoveTraveler(&traveler, newPosition)
+		if result == 1 {
 			traces = append(traces, Trace{
 				Timestamp: time.Since(startTime),
 				ID:        traveler.ID,
 				Position:  traveler.Position,
 				Symbol:    traveler.Symbol,
 			})
-		} else {
-			delay := time.Duration(rand.Intn(int(MaxDelay)))
-			time.Sleep(delay)
-			if tryMoveTraveler(&traveler, newPosition) {
-				traces = append(traces, Trace{
-					Timestamp: time.Since(startTime),
-					ID:        traveler.ID,
-					Position:  traveler.Position,
-					Symbol:    traveler.Symbol,
-				})
-			} else {
-				traces = append(traces, Trace{
-					Timestamp: time.Since(startTime),
-					ID:        traveler.ID,
-					Position:  traveler.Position,
-					Symbol:    rune(int(traveler.Symbol) + 32),
-				})
-				break
-			}
+		} else if result == MoveBlockedWildling {
+			// Ruch zmarnowany z powodu dzikiego lokatora
+			traces = append(traces, Trace{
+				Timestamp: time.Since(startTime),
+				ID:        traveler.ID,
+				Position:  traveler.Position,
+				Symbol:    traveler.Symbol, // Pozostaje na miejscu
+			})
+		} else if result == MoveBlockedTraveler || result == 0 {
+			// Nie udało się wejść po próbach na zajęte przez innego podróżnika lub inny błąd
+			traces = append(traces, Trace{
+				Timestamp: time.Since(startTime),
+				ID:        traveler.ID,
+				Position:  traveler.Position,
+				Symbol:    rune(int(traveler.Symbol) + 32),
+			})
+			break // Podróżnik umiera, kończymy jego ruchy
 		}
 	}
 
@@ -267,7 +287,7 @@ func wildlingSpawner() {
 	symbol := '0'
 	for i := 0; i < NrOfWildlings; i++ {
 		time.Sleep(SpawnInterval)
-		for { 
+		for {
 			if rand.Float64() < SpawnProbability {
 				break
 			}
@@ -306,10 +326,10 @@ func main() {
 			board[y] = make([]*Field, BoardWidth) // Alokacja slice'a dla każdego wiersza
 			for x := 0; x < BoardWidth; x++ {
 				field := &Field{
-					Position:  Position{X: x, Y: y},
-					occupied:  false,
+					Position:   Position{X: x, Y: y},
+					occupied:   false,
 					occupantID: 0,
-					requestCh: make(chan FieldRequest),
+					requestCh:  make(chan FieldRequest),
 				}
 				board[y][x] = field
 				go field.run() // Uruchomienie goroutine dla każdego pola
