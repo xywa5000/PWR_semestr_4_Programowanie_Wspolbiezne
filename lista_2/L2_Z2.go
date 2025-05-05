@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// Przydział id
+// (0; NrOfTravelers - 1) 				-> travelers
+// (NrOfTravelers; NrOfWildlings - 1) 	-> wildlings
+
 type Position struct {
 	X, Y int
 }
@@ -50,13 +54,13 @@ type FieldResponse struct {
 
 const (
 	// Travelers
-	NrOfTravelers = 5
+	NrOfTravelers = 10
 	MinSteps      = 10
 	MaxSteps      = 100
 	MinDelay      = 10 * time.Millisecond
 	MaxDelay      = 50 * time.Millisecond
 	// Wildling
-	NrOfWildlings    = 5
+	NrOfWildlings    = 10
 	MinTime          = 100 * time.Millisecond
 	MaxTime          = 500 * time.Millisecond
 	SpawnProbability = 0.5
@@ -70,6 +74,7 @@ var startTime time.Time
 var wg sync.WaitGroup
 var tracesChannel = make(chan []Trace, NrOfTravelers+NrOfWildlings)
 var board = make([][]*Field, BoardHeight) // Deklaracja bez inicjalizacji w init()
+var nextWildlingSymbol rune = '0'         // Symbol dla następnego dzikiego lokatora
 
 // Struktura reprezentująca pole i jego "wątek"
 type Field struct {
@@ -230,7 +235,7 @@ func wildling(id int, seed int64, symbol rune) {
 		ID:       id,
 		Symbol:   symbol,
 		Position: position,
-		LifeTime: MinTime + time.Duration(rand.Int63n(MaxTime.Milliseconds()-MinTime.Milliseconds()+1))*time.Millisecond,
+		LifeTime: MinTime + time.Duration(rand.Int63n(MaxTime.Milliseconds()-MinTime.Milliseconds()+1)) * time.Millisecond,
 	}
 
 	traces := []Trace{{
@@ -239,6 +244,10 @@ func wildling(id int, seed int64, symbol rune) {
 		Position:  wildling.Position,
 		Symbol:    wildling.Symbol,
 	}}
+
+	// Zajmij pole
+	sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryOccupy", id, Position{})
+
 	time.Sleep(wildling.LifeTime)
 
 	// Opuść pole po śmierci
@@ -252,6 +261,24 @@ func wildling(id int, seed int64, symbol rune) {
 	})
 
 	tracesChannel <- traces
+}
+
+func wildlingSpawner() {
+	symbol := '0'
+	for i := 0; i < NrOfWildlings; i++ {
+		time.Sleep(SpawnInterval)
+		for { 
+			if rand.Float64() < SpawnProbability {
+				break
+			}
+			time.Sleep(SpawnInterval)
+		}
+		id := NrOfTravelers + i
+		// Uruchom goroutine dla dzikiego lokatora.
+		wg.Add(1) // Zwiększamy WaitGroup, bo odpalamy nową goroutine.
+		go wildling(id, time.Now().UnixNano()+int64(id), symbol)
+		symbol++
+	}
 }
 
 func printer() {
@@ -289,7 +316,7 @@ func main() {
 			}
 		}
 
-		wg.Add(NrOfTravelers + NrOfWildlings + 1)
+		wg.Add(NrOfTravelers + 1) // Tylko podróżnicy i wildlingSpawner
 		go printer()
 
 		symbol := 'A'
@@ -298,11 +325,7 @@ func main() {
 			symbol++
 		}
 
-		symbol = '0'
-		for i := NrOfTravelers; i < NrOfWildlings+NrOfTravelers; i++ {
-			go wildling(i, time.Now().UnixNano()+int64(i), symbol)
-			symbol++
-		}
+		go wildlingSpawner() // Uruchomienie spawnera dzikich lokatorów
 
 		wg.Wait()
 
