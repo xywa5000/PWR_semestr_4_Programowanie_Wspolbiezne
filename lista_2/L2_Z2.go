@@ -52,6 +52,15 @@ type FieldResponse struct {
 	OccupantID int  // ID aktualnego okupanta pola (jeśli zajęte)
 }
 
+type WildlingRequest struct {
+	RequesterID int
+	Action      string
+}
+
+type WildlingResponse struct {
+	Success bool
+}
+
 const (
 	// Travelers
 	NrOfTravelers    = 10
@@ -79,6 +88,9 @@ var startTime time.Time
 var wg sync.WaitGroup
 var tracesChannel = make(chan []Trace, NrOfTravelers+NrOfWildlings)
 var board = make([][]*Field, BoardHeight) // Deklaracja bez inicjalizacji w init()
+
+var wildlingRequestChannels = make(map[int]chan WildlingRequest)
+var wildlingResponseChannels = make(map[int]chan WildlingResponse)
 
 // Struktura reprezentująca pole i jego "wątek"
 type Field struct {
@@ -247,15 +259,14 @@ func traveler(id int, seed int64, symbol rune) {
 	tracesChannel <- traces
 }
 
-func wildling(id int, seed int64, symbol rune) {
+func wildling(id int, seed int64, symbol rune, requestChan <-chan WildlingRequest, responseChan chan<- WildlingResponse) {
 	defer wg.Done()
 	rand.Seed(seed)
-	position := findUnoccupiedPosition(id)
 	wildling := Wildling{
 		ID:       id,
 		Symbol:   symbol,
-		Position: position,
-		LifeTime: MinTime + time.Duration(rand.Int63n(MaxTime.Milliseconds()-MinTime.Milliseconds()+1)) * time.Millisecond,
+		Position: findUnoccupiedPosition(id),
+		LifeTime: MinTime + time.Duration(rand.Int64n(MaxTime.Milliseconds()-MinTime.Milliseconds()+1)) * time.Millisecond,
 	}
 
 	traces := []Trace{{
@@ -268,19 +279,74 @@ func wildling(id int, seed int64, symbol rune) {
 	// Zajmij pole
 	sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryOccupy", id, Position{})
 
-	time.Sleep(wildling.LifeTime)
+	lifeTimer := time.NewTimer(wildling.LifeTime)
 
-	// Opuść pole po śmierci
-	sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryLeave", wildling.ID, Position{})
+	for {
+		select {
+		case <-lifeTimer.C:
+			fmt.Printf("Wildling %d umiera na pozycji %v.\n", id, wildling.Position)
+			sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryLeave", wildling.ID, Position{})
+			traces = append(traces, Trace{
+				Timestamp: time.Since(startTime),
+				ID:        wildling.ID,
+				Position:  wildling.Position,
+				Symbol:    '.',
+			})
+			tracesChannel <- traces
+			close(requestChan)
+			close(responseChan)
+			return
+		case req := <-requestChan:
+			fmt.Printf("Wildling %d otrzymał żądanie od %d: %s\n", id, req.RequesterID, req.Action)
+			response := WildlingResponse{Success: false}
 
-	traces = append(traces, Trace{
-		Timestamp: time.Since(startTime),
-		ID:        wildling.ID,
-		Position:  wildling.Position,
-		Symbol:    '.',
-	})
+			switch req.Action {
+			case "move":
+				// Tutaj logika próby ruchu
+				newPosition := findNewPosition(wildling.Position) // Tymczasowa nowa pozycja
+				fmt.Printf("Wildling %d próbuje się ruszyć z %v do %v.\n", id, wildling.Position, newPosition)
 
-	tracesChannel <- traces
+				// Opuść stare pole
+				sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryLeave", wildling.ID, Position{})
+
+				wildling.Position = newPosition
+				fmt.Printf("Wildling %d zmienił pozycję na %v.\n", id, wildling.Position)
+
+				// Zajmij nowe pole
+				sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryOccupy", id, Position{})
+
+				traces = append(traces, Trace{
+					Timestamp: time.Since(startTime),
+					ID:        wildling.ID,
+					Position:  wildling.Position,
+					Symbol:    wildling.Symbol,
+				})
+				tracesChannel <- traces
+				response.Success = true
+
+			case "die":
+				fmt.Printf("Wildling %d otrzymuje rozkaz umarcia.\n", id)
+				sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryLeave", wildling.ID, Position{})
+				traces = append(traces, Trace{
+					Timestamp: time.Since(startTime),
+					ID:        wildling.ID,
+					Position:  wildling.Position,
+					Symbol:    '.',
+				})
+				tracesChannel <- traces
+				response.Success = true
+				// Możemy tutaj zakończyć gorutynę natychmiast, jeśli chcemy
+				lifeTimer.Stop()
+				close(requestChan)
+				close(responseChan)
+				wg.Done()
+				return
+			default:
+				fmt.Printf("Nieznana akcja: %s\n", req.Action)
+			}
+			responseChan <- response
+		}
+	}
 }
 
 func wildlingSpawner() {
@@ -294,13 +360,33 @@ func wildlingSpawner() {
 			time.Sleep(SpawnInterval)
 		}
 		id := NrOfTravelers + i
-		// Uruchom goroutine dla dzikiego lokatora.
-		wg.Add(1) // Zwiększamy WaitGroup, bo odpalamy nową goroutine.
-		go wildling(id, time.Now().UnixNano()+int64(id), symbol)
+		requestChan := make(chan WildlingRequest)
+		responseChan := make(chan WildlingResponse)
+		wildlingRequestChannels[id] = requestChan
+		wildlingResponseChannels[id] = responseChan
+		wg.Add(1)
+		go wildling(id, time.Now().UnixNano()+int64(id), symbol, requestChan, responseChan)
 		symbol++
 	}
 }
 
+func sendWildlingCommand(wildlingID int, requesterID int, action string) (bool, error) {
+	reqChan, okReq := wildlingRequestChannels[wildlingID]
+	respChan, okResp := wildlingResponseChannels[wildlingID]
+
+	if !okReq || !okResp {
+		return false, fmt.Errorf("nie znaleziono wildlinga o ID: %d", wildlingID)
+	}
+
+	request := WildlingRequest{
+		RequesterID: requesterID,
+		Action:      action,
+	}
+
+	reqChan <- request
+	response := <-respChan
+	return response.Success, nil
+}
 func printer() {
 	defer wg.Done()
 	totalExpectedMessages := NrOfTravelers + NrOfWildlings
@@ -314,8 +400,8 @@ func printer() {
 }
 
 func main() {
-	if BoardHeight*BoardWidth < NrOfTravelers {
-		fmt.Println("Niepoprawna liczba podroznikow!")
+	if BoardHeight*BoardWidth < NrOfTravelers+NrOfWildlings {
+		fmt.Println("Niepoprawna liczba podroznikow i dzikich lokatorow!")
 	} else {
 		fmt.Printf("-1 %d %d %d\n", NrOfTravelers+NrOfWildlings, BoardWidth, BoardHeight)
 		startTime = time.Now()
