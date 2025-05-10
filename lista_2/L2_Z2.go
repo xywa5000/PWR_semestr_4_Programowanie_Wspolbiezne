@@ -35,8 +35,6 @@ type Wildling struct {
 	Position Position
 	LifeTime time.Duration
 }
-
-// Struktura reprezentująca pole i jego "wątek"
 type Field struct {
 	Position   Position
 	occupied   bool
@@ -44,20 +42,18 @@ type Field struct {
 	requestCh  chan FieldRequest
 }
 
-// Typ żądania dla goroutine pola
 type FieldRequest struct {
 	Type        string
 	Position    Position // Pozycja, której dotyczy żądanie (zazwyczaj własna pozycja pola)
-	ClientID    int      // ID klienta wysyłającego żądanie (np. ID podróżnika lub sąsiedniego pola)
+	ClientID    int      // ID klienta wysyłającego żądanie (np. ID podróżnika)
 	Symbol      rune     // Dodatkowe dane, np. symbol podróżnika
-	Target		int
+	Target		int		 // ID targetu zapytania
 	RespCh      chan FieldResponse
 }
 
-// Typ odpowiedzi od goroutine pola
 type FieldResponse struct {
-	Success    bool // Czy operacja się powiodła (np. ruch)
-	Msg		   int  // ID aktualnego okupanta pola (jeśli zajęte)
+	Success    bool // Czy operacja się powiodła
+	Msg		   int  // ID aktualnego okupanta pola
 }
 
 type WildlingRequest struct {
@@ -88,9 +84,9 @@ const (
 	BoardWidth  = 10
 	BoardHeight = 10
 	// TryMove
-	MaxMoveAttempts  = 3 // Dodana zmienna określająca liczbę prób wejścia podróżnika
+	MaxMoveAttempts  	= 3  // Zmienna określająca liczbę prób wejścia podróżnika
 	MoveAccepted		= 1
-	MoveBlocked			= -1
+	MoveBlocked			= -1 // Kod błędu: bez specyfikacji
 	MoveBlockedWildling = -2 // Kod błędu: ruch zablokowany przez dzikiego lokatora
 	MoveBlockedTraveler = -3 // Kod błędu: ruch zablokowany przez innego podróżnika
 	MoveBlockedError	= -4 // Kod błędu: nieznany błąd
@@ -99,11 +95,10 @@ const (
 var startTime time.Time
 var wg sync.WaitGroup
 var tracesChannel = make(chan []Trace, NrOfTravelers+NrOfWildlings)
-var board = make([][]*Field, BoardHeight) // Deklaracja bez inicjalizacji w init()
+var board = make([][]*Field, BoardHeight)
 
 var wildlingRequestChannels = make(map[int]chan WildlingRequest)
 
-// Funkcja obsługująca logikę pojedynczego pola (serwer)
 func (f *Field) run() {
 	for req := range f.requestCh {
 		switch req.Type {
@@ -139,19 +134,18 @@ func (f *Field) run() {
 				req.RespCh <- FieldResponse{Success: false}
 			}
 		default:
-			fmt.Printf("Nieznane żądanie dla pola %v: %v\n", f.Position, req.Type)
+			fmt.Printf("ERROR: Nieznane żądanie dla pola %v: %v\n", f.Position, req.Type)
 		}
 	}
 }
 
-// Funkcja do wysyłania żądania do goroutine pola (klient)
-func sendFieldRequest(field *Field, reqType string, clientID int) FieldResponse {
+func sendFieldRequest(field *Field, reqType string, clientID int, target int) FieldResponse {
 	respCh := make(chan FieldResponse)
 	field.requestCh <- FieldRequest{
 		Type:        reqType,
 		Position:    field.Position,
 		ClientID:    clientID,
-		Target:		 clientID,
+		Target:		 target,
 		RespCh:      respCh,
 	}
 	return <-respCh
@@ -165,41 +159,52 @@ func move(position *Position) {
 func findUnoccupiedPosition(clientID int) Position {
 	for {
 		pos := Position{X: rand.Intn(BoardWidth), Y: rand.Intn(BoardHeight)}
-		resp := sendFieldRequest(board[pos.Y][pos.X], "tryOccupy", clientID)
+		resp := sendFieldRequest(board[pos.Y][pos.X], "tryOccupy", clientID, clientID)
 		if resp.Success {
 			return pos
 		}
-		time.Sleep(10 * time.Millisecond) // Unikaj zapętlenia na pełnej planszy
+		time.Sleep(5 * time.Millisecond) // Unikaj zapętlenia na pełnej planszy
 	}
 }
 
 func tryMoveTraveler(traveler *Traveler, newPosition Position) int {
 	for attempt := 0; attempt < MaxMoveAttempts; attempt++ {
 		// Spróbuj zająć docelowe pole
-		respNew := sendFieldRequest(board[newPosition.Y][newPosition.X], "tryOccupy", traveler.ID)
+		respNew := sendFieldRequest(board[newPosition.Y][newPosition.X], "tryOccupy", traveler.ID, traveler.ID)
 		if respNew.Success {
 			// Spróbuj opuścić bieżące pole
-			respCurrent := sendFieldRequest(board[traveler.Position.Y][traveler.Position.X], "tryLeave", traveler.ID)
+			respCurrent := sendFieldRequest(board[traveler.Position.Y][traveler.Position.X], "tryLeave", traveler.ID, traveler.ID)
 			if respCurrent.Success {
 				traveler.Position = newPosition
 				return MoveAccepted // Ruch udany
 			} else {
 				// Jeśli nie udało się opuścić bieżącego pola, zwolnij zajęte nowe pole
-				sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", traveler.ID)
+				sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", traveler.ID, traveler.ID)
+				fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
 				return MoveBlockedError // Nie można było opuścić starej pozycji
 			}
-		} else if respNew.Msg > NrOfTravelers {
+		} else if respNew.Msg > NrOfTravelers && respNew.Msg <= NrOfTravelers + NrOfWildlings {
 			// Pole zajęte przez dzikiego lokatora
 			respWildling := sendWildlingRequest(respNew.Msg, traveler.ID, "tryMove")
 			if respWildling.Success {
-				return MoveBlockedWildling //tutaj poprawić
+				respCurrent := sendFieldRequest(board[traveler.Position.Y][traveler.Position.X], "tryLeave", traveler.ID, traveler.ID)
+				if respCurrent.Success {
+					traveler.Position = newPosition
+					return MoveAccepted // Ruch udany
+				} else {
+					// Jeśli nie udało się opuścić bieżącego pola, zwolnij zajęte nowe pole
+					sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", traveler.ID, traveler.ID)
+					fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
+					return MoveBlockedError // Nie można było opuścić starej pozycji
+				}
 			}
 			return MoveBlockedWildling
-		} else if respNew.Msg <= NrOfTravelers {
+		} else if respNew.Msg <= NrOfTravelers && respNew.Msg > 0 {
 			// Pole zajęte przez innego podróżnika, spróbuj ponownie po krótkiej przerwie
 			time.Sleep(MaxDelay)
 		} else {
 			// Inny nieznany przypadek
+			fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
 			return MoveBlockedError
 		}
 	}
@@ -273,7 +278,7 @@ func traveler(id int, seed int64, symbol rune) {
 	tracesChannel <- traces
 }
 
-func tryMoveWildling(wildling *Wildling) int {
+func tryMoveWildling(wildling *Wildling, target int) int {
 	neighbors := [4]Position{
 		{X: wildling.Position.X + 1, Y: wildling.Position.Y},
 		{X: wildling.Position.X - 1, Y: wildling.Position.Y},
@@ -285,16 +290,16 @@ func tryMoveWildling(wildling *Wildling) int {
 	for _, i := range indices {
 		newPosition := Position{neighbors[i].X, neighbors[i].Y}
 		move(&newPosition)
-		respNew := sendFieldRequest(board[newPosition.Y][newPosition.X], "tryOccupy", wildling.ID)
+		respNew := sendFieldRequest(board[newPosition.Y][newPosition.X], "tryOccupy", wildling.ID, wildling.ID)
 		if respNew.Success {
-			respCurrent := sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryLeave", wildling.ID)
+			respCurrent := sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryPass", wildling.ID, target) //?
 			if respCurrent.Success {
 				wildling.Position = newPosition
 				return MoveAccepted // Ruch udany
 			} else {
-				// Jeśli nie udało się opuścić bieżącego pola, zwolnij zajęte nowe pole
-				sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", wildling.ID)
-				return MoveBlockedError // Nie można było opuścić starej pozycji
+				sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", wildling.ID, wildling.ID)
+				fmt.Printf("ERROR: MoveBlockedError dla dzikiego lokatora: %d\n", wildling.ID)
+				return MoveBlockedError
 			}
 		}
 	}
@@ -323,8 +328,8 @@ func wildling(id int, seed int64, symbol rune, requestChan <-chan WildlingReques
 	for {
 		select {
 		case <-lifeTimer.C:
-			//dziki lokator umiera po upływie czasu
-			sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryLeave", wildling.ID)
+			// Dziki lokator umiera po upływie czasu
+			sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryLeave", wildling.ID, wildling.ID)
 			traces = append(traces, Trace{
 				Timestamp: time.Since(startTime),
 				ID:        wildling.ID,
@@ -332,14 +337,13 @@ func wildling(id int, seed int64, symbol rune, requestChan <-chan WildlingReques
 				Symbol:    '.',
 			})
 			tracesChannel <- traces
-			// close(requestChan) //dlaczego?
 			return
 		case req := <-requestChan:
 			response := WildlingResponse{Success: false}
 
 			switch req.Action {
 			case "tryMove":
-				result := tryMoveWildling(&wildling)
+				result := tryMoveWildling(&wildling, req.RequesterID)
 				if result == MoveAccepted {
 					traces = append(traces, Trace{
 						Timestamp: time.Since(startTime),
@@ -354,9 +358,9 @@ func wildling(id int, seed int64, symbol rune, requestChan <-chan WildlingReques
 					response.Success = false
 				}
 			default:
-				fmt.Printf("Nieznana akcja: %s\n", req.Action)
+				fmt.Printf("ERROR: Nieznana akcja: %s\n", req.Action)
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(1 * time.Millisecond)
 			req.RespCh <- response
 		}
 	}
@@ -385,7 +389,7 @@ func sendWildlingRequest(wildlingID int, requesterID int, action string) Wildlin
 	reqChan, okReq := wildlingRequestChannels[wildlingID]
 	respCh := make(chan WildlingResponse)
 	if !okReq  {
-		fmt.Printf("Wildling chanel not found!")
+		fmt.Printf("ERROR: Wildling chanel not found!")
 		return WildlingResponse{Success: false, Msg: 0}
 	}
 
@@ -411,7 +415,13 @@ func printer() {
 
 func main() {
 	if BoardHeight*BoardWidth < NrOfTravelers+NrOfWildlings {
-		fmt.Println("Niepoprawna liczba podroznikow i dzikich lokatorow!")
+		fmt.Println("ERROR: Zbyt duża liczba podrózników w stosunku do planszy!")
+	} else if NrOfTravelers > 26 || NrOfTravelers < 0 {
+		fmt.Println("ERROR: Nieprawidłowa liczba podróżników!")
+	} else if NrOfWildlings > 10 || NrOfWildlings < 0 {
+		fmt.Println("ERROR: Nieprawidłowa liczba dzikich lokatorów!")
+	} else if BoardHeight < 1 || BoardWidth < 1 {
+		fmt.Println("ERROR: Nieprawidłowy rozmiar planszy!")
 	} else {
 		fmt.Printf("-1 %d %d %d\n", NrOfTravelers+NrOfWildlings, BoardWidth, BoardHeight)
 		
