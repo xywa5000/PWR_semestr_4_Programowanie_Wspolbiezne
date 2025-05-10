@@ -5,11 +5,13 @@ import (
 	"math/rand"
 	"sync"
 	"time"
+	"sort"
 )
 
 // Przydział ID
-// (1; NrOfTravelers)         							-> travelers
-// (NrOfTravelers + 1; NrOfTravelers + NrOfWildlings)   -> wildlings
+// (1; NrOfTravelers)         																		-> travelers
+// (NrOfTravelers + 1; NrOfTravelers + NrOfWildlings)   											-> wildlings
+// (NrOfTravelers + NrOfWildlings + 1; NrOfTravelers + NrOfWildlings + BoardWidth * BoardHeight)	-> traps
 
 type Position struct {
 	X, Y int
@@ -39,6 +41,7 @@ type Field struct {
 	Position   Position
 	occupied   bool
 	occupantID int
+	isTrap	   bool
 	requestCh  chan FieldRequest
 }
 
@@ -83,18 +86,20 @@ const (
 	// Board
 	BoardWidth  = 10
 	BoardHeight = 10
+	NrOfTraps	= 10
 	// TryMove
 	MaxMoveAttempts  	= 3  // Zmienna określająca liczbę prób wejścia podróżnika
 	MoveAccepted		= 1
 	MoveBlocked			= -1 // Kod błędu: bez specyfikacji
 	MoveBlockedWildling = -2 // Kod błędu: ruch zablokowany przez dzikiego lokatora
 	MoveBlockedTraveler = -3 // Kod błędu: ruch zablokowany przez innego podróżnika
-	MoveBlockedError	= -4 // Kod błędu: nieznany błąd
+	MoveIntoTrap		= -4 // Kod błędu: ruch na pole z pułapką
+	MoveBlockedError	= -5 // Kod błędu: nieznany błąd
 )
 
 var startTime time.Time
 var wg sync.WaitGroup
-var tracesChannel = make(chan []Trace, NrOfTravelers+NrOfWildlings)
+var tracesChannel = make(chan []Trace, NrOfTravelers+NrOfWildlings+1)
 var board = make([][]*Field, BoardHeight)
 
 var wildlingRequestChannels = make(map[int]chan WildlingRequest)
@@ -133,6 +138,12 @@ func (f *Field) run() {
 			} else {
 				req.RespCh <- FieldResponse{Success: false}
 			}
+		case "isTrap":
+			if f.isTrap {
+				req.RespCh <- FieldResponse{Success: true}
+			} else {
+				req.RespCh <- FieldResponse{Success: false}
+			}
 		default:
 			fmt.Printf("ERROR: Nieznane żądanie dla pola %v: %v\n", f.Position, req.Type)
 		}
@@ -158,9 +169,11 @@ func move(position *Position) {
 
 func findUnoccupiedPosition(clientID int) Position {
 	for {
+		
 		pos := Position{X: rand.Intn(BoardWidth), Y: rand.Intn(BoardHeight)}
-		resp := sendFieldRequest(board[pos.Y][pos.X], "tryOccupy", clientID, clientID)
-		if resp.Success {
+		respOne := sendFieldRequest(board[pos.Y][pos.X], "isTrap", clientID, clientID)
+		respTwo := sendFieldRequest(board[pos.Y][pos.X], "tryOccupy", clientID, clientID)
+		if !respOne.Success && respTwo.Success {
 			return pos
 		}
 		time.Sleep(5 * time.Millisecond) // Unikaj zapętlenia na pełnej planszy
@@ -401,9 +414,38 @@ func sendWildlingRequest(wildlingID int, requesterID int, action string) Wildlin
 	return <-respCh
 }
 
+func trapsSpawner(n int, s int) ([]int, error) {
+	if n > s {
+		return nil, fmt.Errorf("n (%d) cannot be greater than s (%d)", n, s)
+	}
+	if n < 0 || s < 0 {
+		return nil, fmt.Errorf("n and s must be non-negative")
+	}
+	if n == 0 {
+		return []int{}, nil
+	}
+
+	rand.Seed(time.Now().UnixNano())
+	result := make([]int, n)
+	drawn := make(map[int]bool)
+	count := 0
+
+	for count < n {
+		number := rand.Intn(s)
+		if !drawn[number] {
+			result[count] = number
+			drawn[number] = true
+			count++
+		}
+	}
+
+	sort.Ints(result)
+	return result, nil
+}
+
 func printer() {
 	defer wg.Done()
-	totalExpectedMessages := NrOfTravelers + NrOfWildlings
+	totalExpectedMessages := NrOfTravelers + NrOfWildlings + 1
 	for i := 0; i < totalExpectedMessages; i++ {
 		traces := <-tracesChannel
 		for _, trace := range traces {
@@ -414,7 +456,7 @@ func printer() {
 }
 
 func main() {
-	if BoardHeight*BoardWidth < NrOfTravelers+NrOfWildlings {
+	if BoardHeight*BoardWidth < NrOfTravelers+NrOfWildlings+NrOfTraps {
 		fmt.Println("ERROR: Zbyt duża liczba podrózników w stosunku do planszy!")
 	} else if NrOfTravelers > 26 || NrOfTravelers < 0 {
 		fmt.Println("ERROR: Nieprawidłowa liczba podróżników!")
@@ -430,6 +472,13 @@ func main() {
 
 		startTime = time.Now()
 
+		trapsIndices, err := trapsSpawner(NrOfTraps, BoardHeight*BoardWidth)
+		if err != nil {
+			fmt.Println("ERROR: Błąd generowania losowych indeksów:", err)
+			return
+		}
+		//fmt.Println("Indeksy pułapek:", trapsIndices)
+
 		// Inicjalizacja planszy jako goroutines (serwerów pól)
 		board = make([][]*Field, BoardHeight) // Alokacja slice'a o długości BoardHeight
 		for y := 0; y < BoardHeight; y++ {
@@ -439,12 +488,34 @@ func main() {
 					Position:   Position{X: x, Y: y},
 					occupied:   false,
 					occupantID: 0,
+					isTrap:		false,
 					requestCh:  make(chan FieldRequest),
 				}
 				board[y][x] = field
 				go field.run() // Uruchomienie goroutine dla każdego pola
 			}
 		}
+
+		tracesOfTraps := []Trace{}
+
+		// Ustawienie pułapek na planszy
+		for _, index := range trapsIndices {
+			y := index / BoardWidth
+			x := index % BoardWidth
+			if y < BoardHeight && x < BoardWidth {
+				board[y][x].isTrap = true
+				//fmt.Printf("Pułapka ustawiona na polu [%d][%d] (indeks: %d)\n", y, x, index)
+				tracesOfTraps = append(tracesOfTraps, Trace{
+					Timestamp: time.Since(startTime),
+					ID:        index + NrOfTravelers + NrOfWildlings,
+					Position:  Position{X: x, Y: y},
+					Symbol:    '#',
+				})
+			} else {
+				fmt.Printf("ERROR: Wygenerowany indeks pułapki %d jest poza zakresem planszy.\n", index)
+			}
+		}
+		tracesChannel <- tracesOfTraps
 
 		wg.Add(NrOfTravelers + 1) // Tylko podróżnicy i wildlingsSpawner
 		go printer()
