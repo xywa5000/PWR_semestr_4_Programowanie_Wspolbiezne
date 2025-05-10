@@ -81,7 +81,7 @@ const (
 	NrOfWildlings     = 10
 	MinTime           = 300 * time.Millisecond
 	MaxTime           = 500 * time.Millisecond
-	SpawnProbability  = 0.5
+	SpawnProbability  = 0.8
 	SpawnInterval     = 50 * time.Millisecond
 	// Board
 	BoardWidth  = 10
@@ -119,7 +119,11 @@ func (f *Field) run() {
 			if !f.occupied {
 				f.occupied = true
 				f.occupantID = req.ClientID
-				req.RespCh <- FieldResponse{Success: true, Msg: req.ClientID}
+				if !f.isTrap {
+					req.RespCh <- FieldResponse{Success: true, Msg: req.ClientID}
+				} else {
+					req.RespCh <- FieldResponse{Success: true, Msg: MoveIntoTrap}
+				}
 			} else {
 				req.RespCh <- FieldResponse{Success: false, Msg: f.occupantID}
 			}
@@ -189,11 +193,14 @@ func tryMoveTraveler(traveler *Traveler, newPosition Position) int {
 			respCurrent := sendFieldRequest(board[traveler.Position.Y][traveler.Position.X], "tryLeave", traveler.ID, traveler.ID)
 			if respCurrent.Success {
 				traveler.Position = newPosition
+				if respNew.Msg == MoveIntoTrap {
+					return MoveIntoTrap // Ruch udany, ale podróżnik wszedł an pole z pułapką
+				}
 				return MoveAccepted // Ruch udany
 			} else {
 				// Jeśli nie udało się opuścić bieżącego pola, zwolnij zajęte nowe pole
 				sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", traveler.ID, traveler.ID)
-				fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
+				// fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
 				return MoveBlockedError // Nie można było opuścić starej pozycji
 			}
 		} else if respNew.Msg > NrOfTravelers && respNew.Msg <= NrOfTravelers + NrOfWildlings {
@@ -207,7 +214,7 @@ func tryMoveTraveler(traveler *Traveler, newPosition Position) int {
 				} else {
 					// Jeśli nie udało się opuścić bieżącego pola, zwolnij zajęte nowe pole
 					sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", traveler.ID, traveler.ID)
-					fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
+					// fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
 					return MoveBlockedError // Nie można było opuścić starej pozycji
 				}
 			}
@@ -217,7 +224,7 @@ func tryMoveTraveler(traveler *Traveler, newPosition Position) int {
 			time.Sleep(MaxDelay)
 		} else {
 			// Inny nieznany przypadek
-			fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
+			// fmt.Printf("ERROR: MoveBlockedError dla podróżnika: %d\n", traveler.ID)
 			return MoveBlockedError
 		}
 	}
@@ -276,6 +283,22 @@ func traveler(id int, seed int64, symbol rune) {
 				Position:  traveler.Position,
 				Symbol:    traveler.Symbol, // Pozostaje na miejscu
 			})
+		} else if result == MoveIntoTrap {
+			traces = append(traces, Trace{
+				Timestamp: time.Since(startTime),
+				ID:        traveler.ID,
+				Position:  traveler.Position,
+				Symbol:    rune(int(traveler.Symbol) + 32),
+			})
+			time.Sleep(MaxDelay)
+			sendFieldRequest(board[traveler.Position.Y][traveler.Position.X], "tryLeave", traveler.ID, traveler.ID)
+			traces = append(traces, Trace{
+				Timestamp: time.Since(startTime),
+				ID:        traveler.ID,
+				Position:  traveler.Position,
+				Symbol:    '#',
+			})
+			break // Podróżnik umiera, kończymy jego ruchy
 		} else if result == MoveBlockedTraveler || result == MoveBlockedError {
 			// Nie udało się wejść po próbach na zajęte przez innego podróżnika lub inny błąd
 			traces = append(traces, Trace{
@@ -308,10 +331,13 @@ func tryMoveWildling(wildling *Wildling, target int) int {
 			respCurrent := sendFieldRequest(board[wildling.Position.Y][wildling.Position.X], "tryPass", wildling.ID, target) //?
 			if respCurrent.Success {
 				wildling.Position = newPosition
+				if respNew.Msg == MoveIntoTrap {
+					return MoveIntoTrap // Ruch udany, ale diki lokator wszedł an pole z pułapką
+				}
 				return MoveAccepted // Ruch udany
 			} else {
 				sendFieldRequest(board[newPosition.Y][newPosition.X], "tryLeave", wildling.ID, wildling.ID)
-				fmt.Printf("ERROR: MoveBlockedError dla dzikiego lokatora: %d\n", wildling.ID)
+				// fmt.Printf("ERROR: MoveBlockedError dla dzikiego lokatora: %d\n", wildling.ID)
 				return MoveBlockedError
 			}
 		}
@@ -353,7 +379,6 @@ func wildling(id int, seed int64, symbol rune, requestChan <-chan WildlingReques
 			return
 		case req := <-requestChan:
 			response := WildlingResponse{Success: false}
-
 			switch req.Action {
 			case "tryMove":
 				result := tryMoveWildling(&wildling, req.RequesterID)
@@ -369,12 +394,32 @@ func wildling(id int, seed int64, symbol rune, requestChan <-chan WildlingReques
 					response.Success = false
 				} else if result == MoveBlockedError {
 					response.Success = false
+				} else if result == MoveIntoTrap {
+					response.Success = true
+					traces = append(traces, Trace{
+						Timestamp: time.Since(startTime),
+						ID:        wildling.ID,
+						Position:  wildling.Position,
+						Symbol:    '+',
+					})
+					time.Sleep(1 * time.Millisecond)
+					req.RespCh <- response
+					time.Sleep(MaxDelay)
+					traces = append(traces, Trace{
+						Timestamp: time.Since(startTime),
+						ID:        wildling.ID,
+						Position:  wildling.Position,
+						Symbol:    '#',
+					})
+					tracesChannel <- traces
+					return
 				}
 			default:
 				fmt.Printf("ERROR: Nieznana akcja: %s\n", req.Action)
 			}
 			time.Sleep(1 * time.Millisecond)
 			req.RespCh <- response
+
 		}
 	}
 }
@@ -462,10 +507,12 @@ func main() {
 		fmt.Println("ERROR: Nieprawidłowa liczba podróżników!")
 	} else if NrOfWildlings > 10 || NrOfWildlings < 0 {
 		fmt.Println("ERROR: Nieprawidłowa liczba dzikich lokatorów!")
+	} else if NrOfTraps < 0 {
+		fmt.Println("ERROR: Nieprawidłowa liczba pułapek!")
 	} else if BoardHeight < 1 || BoardWidth < 1 {
 		fmt.Println("ERROR: Nieprawidłowy rozmiar planszy!")
 	} else {
-		fmt.Printf("-1 %d %d %d\n", NrOfTravelers+NrOfWildlings, BoardWidth, BoardHeight)
+		fmt.Printf("-1 %d %d %d\n", NrOfTravelers+NrOfWildlings+NrOfTraps, BoardWidth, BoardHeight)
 		
 		// Inicjalizacja generatora liczb losowych
 		rand.Seed(time.Now().UnixNano())
@@ -499,7 +546,7 @@ func main() {
 		tracesOfTraps := []Trace{}
 
 		// Ustawienie pułapek na planszy
-		for _, index := range trapsIndices {
+		for i, index := range trapsIndices {
 			y := index / BoardWidth
 			x := index % BoardWidth
 			if y < BoardHeight && x < BoardWidth {
@@ -507,7 +554,7 @@ func main() {
 				//fmt.Printf("Pułapka ustawiona na polu [%d][%d] (indeks: %d)\n", y, x, index)
 				tracesOfTraps = append(tracesOfTraps, Trace{
 					Timestamp: time.Since(startTime),
-					ID:        index + NrOfTravelers + NrOfWildlings,
+					ID:        i + NrOfTravelers + NrOfWildlings + 1,
 					Position:  Position{X: x, Y: y},
 					Symbol:    '#',
 				})
