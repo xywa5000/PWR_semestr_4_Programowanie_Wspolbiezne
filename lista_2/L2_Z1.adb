@@ -1,7 +1,7 @@
-with Ada.Text_IO;               use Ada.Text_IO;
+with Ada.Text_IO;          use Ada.Text_IO;
 with Ada.Numerics.Float_Random; use Ada.Numerics.Float_Random;
-with Random_Seeds;              use Random_Seeds;
-with Ada.Real_Time;             use Ada.Real_Time;
+with Random_Seeds;          use Random_Seeds;
+with Ada.Real_Time;          use Ada.Real_Time;
 
 procedure Travelers is
 
@@ -22,7 +22,7 @@ procedure Travelers is
 
    -- Timing
 
-   Start_Time : Time := Clock;  -- global startnig time
+   Start_Time : Time := Clock;  -- global starting time
 
    -- Random seeds for the tasks' random number generators
 
@@ -37,132 +37,138 @@ procedure Travelers is
       Y : Integer range 0 .. Board_Height - 1;
    end record;
 
-   -- Protected Board
-   type board_matrix is array (Integer range <>, Integer range <>) of Boolean;
-   protected type Travel_Board is
-      procedure moveOnBoard (x1, y1, x2, y2 : Integer; Flag : in out Boolean; Time_Stamp : in out Duration);
-      function checkField (x, y : Integer) return Boolean;
-      procedure leaveField (x, y : Integer);
-      procedure takeField (x, y : Integer);
+   -- Protected Field
+   protected type Field is
+      procedure Enter;
+      procedure Leave;
+      function Is_Occupied return Boolean;
    private
-      board : board_matrix (0 .. Board_Width - 1, 0 .. Board_Height - 1) :=
-        (others => (others => False));
-   end Travel_Board;
+      Occupied : Boolean := False;
+   end Field;
 
-   protected body Travel_Board is
-      -- (new_x, new_y, old_x, old_y, Flag, Time_Stamp)
-      procedure moveOnBoard (x1, y1, x2, y2 : Integer; Flag : in out Boolean; Time_Stamp : in out Duration) is
+   protected body Field is
+      procedure Enter is
       begin
-         if not checkField (x1, y1) then
-            takeField (x1, y1);
-            leaveField (x2, y2);
-            Flag := True;
-         else
-            Flag := False;
-         end if;
-         Time_Stamp  := To_Duration (Clock - Start_Time);
-      end moveOnBoard;
+         Occupied := True;
+      end Enter;
 
-      procedure leaveField (x, y : Integer) is
+      procedure Leave is
       begin
-         board (x, y) := False;
-      end leaveField;
+         Occupied := False;
+      end Leave;
 
-      procedure takeField (x, y : Integer) is
+      function Is_Occupied return Boolean is
       begin
-         board (x, y) := True;
-      end takeField;
+         return Occupied;
+      end Is_Occupied;
+   end Field;
 
-      function checkField (x, y : Integer) return Boolean is
-      begin
-         return board (x, y);
-      end checkField;
-   end Travel_Board;
-
-   Board : Travel_Board;
+   -- Board is now an array of protected Fields
+   type Board_Matrix is array (Integer range <>, Integer range <>) of Field;
+   Board : Board_Matrix (0 .. Board_Width - 1, 0 .. Board_Height - 1);
 
    -- elementary steps
    procedure Move_Down (Position : in out Position_Type; Flag : in out Boolean; Time_Stamp : in out Duration)
    is
+      New_Y : constant Integer := (Position.Y + 1) mod Board_Height;
+      Old_X : constant Integer := Position.X;
+      Old_Y : constant Integer := Position.Y;
    begin
-      Board.moveOnBoard
-        (Position.X, (Position.Y + 1) mod Board_Height, Position.X, Position.Y,
-         Flag, Time_Stamp);
-      if Flag then
-         Position.Y := (Position.Y + 1) mod Board_Height;
+      if not Board (Position.X, New_Y).Is_Occupied then
+         Board (Position.X, New_Y).Enter;
+         Board (Old_X, Old_Y).Leave;
+         Position.Y := New_Y;
+         Flag := True;
       else
+         Flag := False;
          delay Max_Delay;
-         Board.moveOnBoard
-            (Position.X, (Position.Y + 1) mod Board_Height, Position.X, Position.Y,
-            Flag, Time_Stamp);
-         if Flag then
-            Position.Y := (Position.Y + 1) mod Board_Height;
+         if not Board (Position.X, New_Y).Is_Occupied then
+            Board (Position.X, New_Y).Enter;
+            Board (Old_X, Old_Y).Leave;
+            Position.Y := New_Y;
+            Flag := True;
          end if;
       end if;
+      Time_Stamp := To_Duration (Clock - Start_Time);
    end Move_Down;
 
    procedure Move_Up (Position : in out Position_Type; Flag : in out Boolean; Time_Stamp : in out Duration)
    is
+      New_Y : constant Integer := (Position.Y + Board_Height - 1) mod Board_Height;
+      Old_X : constant Integer := Position.X;
+      Old_Y : constant Integer := Position.Y;
    begin
-      Board.moveOnBoard
-        (Position.X, (Position.Y + Board_Height - 1) mod Board_Height,
-         Position.X, Position.Y, Flag, Time_Stamp);
-      if Flag then
-         Position.Y := (Position.Y + Board_Height - 1) mod Board_Height;
+      if not Board (Position.X, New_Y).Is_Occupied then
+         Board (Position.X, New_Y).Enter;
+         Board (Old_X, Old_Y).Leave;
+         Position.Y := New_Y;
+         Flag := True;
       else
+         Flag := False;
          delay Max_Delay;
-         Board.moveOnBoard
-            (Position.X, (Position.Y + Board_Height - 1) mod Board_Height,
-            Position.X, Position.Y, Flag, Time_Stamp);
-         if Flag then
-            Position.Y := (Position.Y + Board_Height - 1) mod Board_Height;
+         if not Board (Position.X, New_Y).Is_Occupied then
+            Board (Position.X, New_Y).Enter;
+            Board (Old_X, Old_Y).Leave;
+            Position.Y := New_Y;
+            Flag := True;
          end if;
       end if;
+      Time_Stamp := To_Duration (Clock - Start_Time);
    end Move_Up;
 
    procedure Move_Right
      (Position : in out Position_Type; Flag : in out Boolean; Time_Stamp : in out Duration)
    is
+      New_X : constant Integer := (Position.X + 1) mod Board_Width;
+      Old_X : constant Integer := Position.X;
+      Old_Y : constant Integer := Position.Y;
    begin
-      Board.moveOnBoard
-        ((Position.X + 1) mod Board_Width, Position.Y, Position.X, Position.Y,
-         Flag, Time_Stamp);
-      if Flag then
-         Position.X := (Position.X + 1) mod Board_Width;
+      if not Board (New_X, Position.Y).Is_Occupied then
+         Board (New_X, Position.Y).Enter;
+         Board (Old_X, Old_Y).Leave;
+         Position.X := New_X;
+         Flag := True;
       else
+         Flag := False;
          delay Max_Delay;
-         Board.moveOnBoard
-            ((Position.X + 1) mod Board_Width, Position.Y, Position.X, Position.Y,
-            Flag, Time_Stamp);
-         if Flag then
-            Position.X := (Position.X + 1) mod Board_Width;
+         if not Board (New_X, Position.Y).Is_Occupied then
+            Board (New_X, Position.Y).Enter;
+            Board (Old_X, Old_Y).Leave;
+            Position.X := New_X;
+            Flag := True;
          end if;
       end if;
+      Time_Stamp := To_Duration (Clock - Start_Time);
    end Move_Right;
 
    procedure Move_Left (Position : in out Position_Type; Flag : in out Boolean; Time_Stamp : in out Duration)
    is
+      New_X : constant Integer := (Position.X + Board_Width - 1) mod Board_Width;
+      Old_X : constant Integer := Position.X;
+      Old_Y : constant Integer := Position.Y;
    begin
-      Board.moveOnBoard
-        ((Position.X + Board_Width - 1) mod Board_Width, Position.Y,
-         Position.X, Position.Y, Flag, Time_Stamp);
-      if Flag then
-         Position.X := (Position.X + Board_Width - 1) mod Board_Width;
+      if not Board (New_X, Position.Y).Is_Occupied then
+         Board (New_X, Position.Y).Enter;
+         Board (Old_X, Old_Y).Leave;
+         Position.X := New_X;
+         Flag := True;
       else
+         Flag := False;
          delay Max_Delay;
-         Board.moveOnBoard
-            ((Position.X + Board_Width - 1) mod Board_Width, Position.Y,
-            Position.X, Position.Y, Flag, Time_Stamp);
-         if Flag then
-            Position.X := (Position.X + Board_Width - 1) mod Board_Width;
+         if not Board (New_X, Position.Y).Is_Occupied then
+            Board (New_X, Position.Y).Enter;
+            Board (Old_X, Old_Y).Leave;
+            Position.X := New_X;
+            Flag := True;
          end if;
       end if;
+      Time_Stamp := To_Duration (Clock - Start_Time);
    end Move_Left;
 
    -- traces of travelers
    type Trace_Type is record
       Time_Stamp : Duration;
-      Id         : Integer;
+      Id       : Integer;
       Position   : Position_Type;
       Symbol     : Character;
    end record;
@@ -184,7 +190,7 @@ procedure Travelers is
            (Trace.Position.Y) & " " &
          (' ', Trace
             .Symbol) -- print as string to avoid: '
-      );
+        );
    end Print_Trace;
 
    procedure Print_Traces (Traces : Traces_Sequence_Type) is
@@ -210,10 +216,10 @@ procedure Travelers is
 
    -- travelers
    type Traveler_Type is record
-      Id              : Integer;
-      Symbol          : Character;
-      Position        : Position_Type;
-      Flag            : Boolean;
+      Id          : Integer;
+      Symbol      : Character;
+      Position    : Position_Type;
+      Flag        : Boolean;
       Last_Time_Stamp : Duration;
    end record;
 
@@ -223,15 +229,15 @@ procedure Travelers is
    end Traveler_Task_Type;
 
    task body Traveler_Task_Type is
-      G           : Generator;
-      Traveler    : Traveler_Type;
-      Time_Stamp  : Duration;
+      G          : Generator;
+      Traveler   : Traveler_Type;
+      Time_Stamp : Duration;
       Nr_of_Steps : Integer;
-      Traces      : Traces_Sequence_Type;
+      Traces     : Traces_Sequence_Type;
 
       procedure Store_Trace is
       begin
-         Traces.Last                      := Traces.Last + 1;
+         Traces.Last                    := Traces.Last + 1;
          Traces.Trace_Array (Traces.Last) :=
            (Time_Stamp => Time_Stamp, Id => Traveler.Id,
             Position   => Traveler.Position, Symbol => Traveler.Symbol);
@@ -258,23 +264,23 @@ procedure Travelers is
    begin
       accept Init (Id : Integer; Seed : Integer; Symbol : Character) do
          Reset (G, Seed);
-         Traveler.Id       := Id;
-         Traveler.Symbol   := Symbol;
-         Traveler.Flag     := False;
+         Traveler.Id     := Id;
+         Traveler.Symbol := Symbol;
+         Traveler.Flag   := False;
          -- Random initial position:
          loop
             Traveler.Position :=
-            (X => Integer (Float'Floor (Float (Board_Width) * Random (G))),
+              (X => Integer (Float'Floor (Float (Board_Width) * Random (G))),
                Y => Integer (Float'Floor (Float (Board_Height) * Random (G))));
-            exit when not Board.checkField(Traveler.Position.X, Traveler.Position.Y);
+            exit when not Board (Traveler.Position.X, Traveler.Position.Y).Is_Occupied;
          end loop;
-         Board.takeField(Traveler.Position.X, Traveler.Position.Y);
+         Board (Traveler.Position.X, Traveler.Position.Y).Enter;
          Store_Trace; -- store starting position
          -- Number of steps to be made by the traveler
          Nr_of_Steps :=
            Min_Steps + Integer (Float (Max_Steps - Min_Steps) * Random (G));
          -- Time_Stamp of initialization
-         Time_Stamp  := To_Duration (Clock - Start_Time); -- reads global clock
+         Time_Stamp := To_Duration (Clock - Start_Time); -- reads global clock
       end Init;
 
       -- wait for initialisations of the remaining tasks:
@@ -301,7 +307,7 @@ procedure Travelers is
 
    Travel_Tasks :
      array (0 .. Nr_Of_Travelers - 1) of Traveler_Task_Type; -- for tests
-   Symbol       : Character := 'A';
+   Symbol     : Character := 'A';
 begin
 
    -- Prit the line with the parameters needed for display script:
