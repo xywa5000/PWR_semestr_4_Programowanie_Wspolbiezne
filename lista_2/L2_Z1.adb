@@ -7,7 +7,7 @@ procedure Travelers is
 
    -- Travelers moving on the board
 
-   Nr_Of_Travelers : constant Integer := 15;
+   Nr_Of_Travelers : constant Integer := 10;
 
    Min_Steps : constant Integer := 10;
    Max_Steps : constant Integer := 100;
@@ -15,10 +15,17 @@ procedure Travelers is
    Min_Delay : constant Duration := 0.05;
    Max_Delay : constant Duration := 0.15;
 
+   -- Travelers moving on the board
+
+   Nr_Of_Wildlings : constant Integer := 10;
+
+   Min_Life_Time : constant Duration := 0.25;
+   Max_Life_Time : constant Duration := 0.45;
+
    -- 2D Board with torus topology
 
-   Board_Width  : constant Integer := 15;
-   Board_Height : constant Integer := 15;
+   Board_Width  : constant Integer := 10;
+   Board_Height : constant Integer := 10;
 
    -- Timing
 
@@ -26,8 +33,11 @@ procedure Travelers is
 
    -- Random seeds for the tasks' random number generators
 
-   Seeds : Seed_Array_Type (1 .. Nr_Of_Travelers) :=
+   Travelers_Seeds : Seed_Array_Type (1 .. Nr_Of_Travelers) :=
      Make_Seeds (Nr_Of_Travelers);
+   
+   Wildlings_Seeds : Seed_Array_Type (1 .. Nr_Of_Wildlings) :=
+     Make_Seeds (Nr_Of_Wildlings);
 
    -- Types, procedures and functions
 
@@ -234,7 +244,7 @@ procedure Travelers is
 
    task body Printer is
    begin
-      for I in 1 .. Nr_Of_Travelers loop
+      for I in 1 .. Nr_Of_Travelers + Nr_Of_Wildlings loop
          -- range for TESTS !!!
          accept Report (Traces : Traces_Sequence_Type) do
             Print_Traces (Traces);
@@ -263,7 +273,7 @@ procedure Travelers is
       Nr_of_Steps : Integer;
       Traces      : Traces_Sequence_Type;
 
-      procedure Store_Trace is
+      procedure Store_Traveler_Trace is
       begin
          Traces.Last := Traces.Last + 1;
          Traces.Trace_Array (Traces.Last) :=
@@ -271,7 +281,7 @@ procedure Travelers is
             Id         => Traveler.Id,
             Position   => Traveler.Position,
             Symbol     => Traveler.Symbol);
-      end Store_Trace;
+      end Store_Traveler_Trace;
 
       procedure Make_Step is
          N : Integer;
@@ -330,7 +340,7 @@ procedure Travelers is
                exit when Occupied_By = -1;
             end;
          end loop;
-         Store_Trace; -- store starting position
+         Store_Traveler_Trace; -- store starting position
          -- Number of steps to be made by the traveler
          Nr_of_Steps :=
            Min_Steps + Integer (Float (Max_Steps - Min_Steps) * Random (G));
@@ -351,25 +361,151 @@ procedure Travelers is
          if not Traveler.Flag then
             Traveler.Symbol :=
               Character'Val (Character'Pos (Traveler.Symbol) + 32);
-            Store_Trace;
+            Store_Traveler_Trace;
             exit;
          end if;
-         Store_Trace;
+         Store_Traveler_Trace;
       end loop;
       Printer.Report (Traces);
    end Traveler_Task_Type;
+
+   -- Modyfikacja ================================================================================================================================================
+
+   -- wildlings
+   type Wildling_Type is record
+      Id              : Integer;
+      Symbol          : Character;
+      Position        : Position_Type;
+      Flag            : Boolean;
+      Last_Time_Stamp : Duration;
+   end record;
+
+   task type Wildling_Task_Type is
+      entry Init (Id : Integer; Seed : Integer; Symbol : Character);
+      entry Start;
+   end Wildling_Task_Type;
+
+   task body Wildling_Task_Type is
+      G           : Generator;
+      Wildling    : Wildling_Type;
+      Time_Stamp  : Duration;
+      Nr_of_Steps : Integer;
+      Traces      : Traces_Sequence_Type;
+
+      procedure Store_Wildling_Trace is
+      begin
+         Traces.Last := Traces.Last + 1;
+         Traces.Trace_Array (Traces.Last) :=
+           (Time_Stamp => Time_Stamp,
+            Id         => Wildling.Id,
+            Position   => Wildling.Position,
+            Symbol     => Wildling.Symbol);
+      end Store_Wildling_Trace;
+
+      procedure Make_Step is
+         N : Integer;
+      begin
+         N := Integer (Float'Floor (4.0 * Random (G)));
+         case N is
+            when 0 =>
+               Move_Up
+                 (Wildling.Id,
+                  Wildling.Position,
+                  Wildling.Flag,
+                  Wildling.Last_Time_Stamp);
+
+            when 1 =>
+               Move_Down
+                 (Wildling.Id,
+                  Wildling.Position,
+                  Wildling.Flag,
+                  Wildling.Last_Time_Stamp);
+
+            when 2 =>
+               Move_Left
+                 (Wildling.Id,
+                  Wildling.Position,
+                  Wildling.Flag,
+                  Wildling.Last_Time_Stamp);
+
+            when 3 =>
+               Move_Right
+                 (Wildling.Id,
+                  Wildling.Position,
+                  Wildling.Flag,
+                  Wildling.Last_Time_Stamp);
+
+            when others =>
+               Put_Line (" ?????????????? " & Integer'Image (N));
+         end case;
+      end Make_Step;
+
+   begin
+      accept Init (Id : Integer; Seed : Integer; Symbol : Character) do
+      Put_Line ("Uruchomiono zadanie Wildling");
+         Reset (G, Seed);
+         Wildling.Id := Id;
+         Wildling.Symbol := Symbol;
+         Wildling.Flag := False;
+         -- Random initial position:
+         loop
+            Wildling.Position :=
+              (X => Integer (Float'Floor (Float (Board_Width) * Random (G))),
+               Y => Integer (Float'Floor (Float (Board_Height) * Random (G))));
+            declare
+               Occupied_By : Integer;
+            begin
+               Board (Wildling.Position.X, Wildling.Position.Y).Try_Occupy
+                 (Wildling.Id, Occupied_By);
+               exit when Occupied_By = -1;
+            end;
+         end loop;
+         Store_Wildling_Trace; -- store starting position
+         -- Number of steps to be made by the Wildling
+         Nr_of_Steps :=
+           Min_Steps + Integer (Float (Max_Steps - Min_Steps) * Random (G));
+         -- Time_Stamp of initialization
+         Time_Stamp := To_Duration (Clock - Start_Time); -- reads global clock
+      end Init;
+
+      -- wait for initialisations of the remaining tasks:
+      accept Start do
+         null;
+      end Start;
+
+      for Step in 0 .. Nr_of_Steps loop
+         delay Min_Delay + (Max_Delay - Min_Delay) * Duration (Random (G));
+         -- do action ...
+         Make_Step;
+         Time_Stamp := Wildling.Last_Time_Stamp;
+         if not Wildling.Flag then
+            Wildling.Symbol := '+';
+            Store_Wildling_Trace;
+            exit;
+         end if;
+         Store_Wildling_Trace;
+      end loop;
+      Printer.Report (Traces);
+   end Wildling_Task_Type;
+
+   -- Modyfikacja Koniec =========================================================================================================================================
 
    -- local for main task
 
    Travel_Tasks :
      array (0 .. Nr_Of_Travelers - 1) of Traveler_Task_Type; -- for tests
-   Symbol       : Character := 'A';
+   Travel_Symbol       : Character := 'A';
+
+   Wildling_Tasks :
+     array (0 .. Nr_Of_Wildlings - 1) of Wildling_Task_Type; -- for tests
+   Wildling_Symbol       : Character := '0';
+
 begin
 
    -- Prit the line with the parameters needed for display script:
    Put_Line
      ("-1 "
-      & Integer'Image (Nr_Of_Travelers)
+      & Integer'Image (Nr_Of_Travelers + Nr_Of_Wildlings)
       & " "
       & Integer'Image (Board_Width)
       & " "
@@ -378,13 +514,25 @@ begin
    -- init tarvelers tasks
    for I in Travel_Tasks'Range loop
       Travel_Tasks (I).Init
-        (I, Seeds (I + 1), Symbol);   -- `Seeds(I+1)` is ugly :-(
-      Symbol := Character'Succ (Symbol);
+        (I, Travelers_Seeds (I + 1), Travel_Symbol);   -- `Seeds(I+1)` is ugly :-(
+      Travel_Symbol := Character'Succ (Travel_Symbol);
+   end loop;
+
+   -- init wildlings tasks
+   for I in Wildling_Tasks'Range loop
+      Wildling_Tasks (I).Init
+        (I + Nr_Of_Travelers, Wildlings_Seeds (I + 1), Wildling_Symbol);   -- `Seeds(I+1)` is ugly :-(
+      Wildling_Symbol := Character'Succ (Wildling_Symbol);
    end loop;
 
    -- start tarvelers tasks
    for I in Travel_Tasks'Range loop
       Travel_Tasks (I).Start;
+   end loop;
+
+   -- start wildlings tasks
+   for I in Wildling_Tasks'Range loop
+      Wildling_Tasks (I).Start;
    end loop;
 
 end Travelers;
