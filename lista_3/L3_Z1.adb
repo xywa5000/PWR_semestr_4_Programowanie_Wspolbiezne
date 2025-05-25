@@ -181,9 +181,10 @@ procedure Mutex_Template is
           while Choosing(J) loop
             null; -- busy wait
           end loop;
-          while (Ticket(J) > 0) and then
-                ((Ticket(J), J) < (Ticket(Process.Id), Process.Id)) loop
-            null; -- busy wait
+          loop
+            exit when Ticket(J) = 0 or else
+              Ticket(J) > Ticket(Process.Id) or else
+              (Ticket(J) = Ticket(Process.Id) and then J > Process.Id);
           end loop;
         end if;
       end loop;
@@ -193,6 +194,7 @@ procedure Mutex_Template is
     procedure Exit_Protocol is
     begin
       Ticket(Process.Id) := 0;
+      delay Min_Delay + (Max_Delay - Min_Delay) * Duration(Random(G));
     end Exit_Protocol;
 
   begin
