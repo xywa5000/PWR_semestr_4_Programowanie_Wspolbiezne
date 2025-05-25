@@ -4,7 +4,7 @@ with Random_Seeds; use Random_Seeds;
 with Ada.Real_Time; use Ada.Real_Time;
 with System.Atomic_Counters;
 
-procedure Mutex_Template is
+procedure Bakery_Algorithm is
 
   -- Stałe konfiguracyjne
   Nr_Of_Processes : constant Integer := 15;
@@ -242,4 +242,4 @@ begin
   for I in Process_Tasks'Range loop
     Process_Tasks(I).Start;
   end loop;
-end Mutex_Template;
+end Bakery_Algorithm;
