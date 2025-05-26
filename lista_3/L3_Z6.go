@@ -72,11 +72,11 @@ func recordTrace(id int, symbol rune, state ProcessState) {
 
 func runProcess(id int, symbol rune, seed int64) {
 	rnd := rand.New(rand.NewSource(seed))
-	nrOfSteps := MinSteps + rnd.Intn(MaxSteps-MinSteps)
+	steps := MinSteps + rnd.Intn(MaxSteps-MinSteps)
 
 	recordTrace(id, symbol, LocalSection)
 
-	for step := 0; step < nrOfSteps/4; step++ {
+	for i := 0; i < steps / 4; i++ {
 		time.Sleep(randomDelay(rnd))
 
 		// Entry protocol
@@ -126,7 +126,6 @@ func main() {
 		symbol++
 	}
 
-	// Busy wait na zakończenie procesów
 	for {
 		if done[0] && done[1] {
 			break
@@ -134,14 +133,12 @@ func main() {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Wydruk śladów
 	for i := 0; i < NrOfProcesses; i++ {
 		for j := 0; j < traceCounts[i]; j++ {
 			printTrace(traces[i][j])
 		}
 	}
 
-	// Wydruk opisu planszy
 	fmt.Printf("-1 %d %d %d ", NrOfProcesses, NrOfProcesses, len(processStates))
 	for _, state := range processStates {
 		fmt.Print(stateToString(state), ";")

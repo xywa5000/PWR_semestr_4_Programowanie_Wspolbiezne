@@ -73,7 +73,7 @@ func runProcess(id int, symbol rune, seed int64) {
 
 	recordTrace(id, symbol, LocalSection)
 
-	for i := 0; i < steps/4; i++ {
+	for i := 0; i < steps / 4; i++ {
 		time.Sleep(randomDelay(rnd))
 
 		// Entry protocol
@@ -129,19 +129,16 @@ func main() {
 		symbol++
 	}
 
-	// Busy wait
 	for !(done[0] && done[1]) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Print traces
 	for i := 0; i < NrOfProcesses; i++ {
 		for j := 0; j < counts[i]; j++ {
 			printTrace(traces[i][j])
 		}
 	}
 
-	// Board header
 	fmt.Printf("-1 %d %d %d ", NrOfProcesses, NrOfProcesses, len(processStates))
 	for _, s := range processStates {
 		fmt.Print(stateToString(s), ";")

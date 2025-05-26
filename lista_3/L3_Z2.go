@@ -74,12 +74,11 @@ func runProcess(id int, symbol rune) {
 		printTrace(t)
 	}
 
-	for i := 0; i < steps/4; i++ {
+	for i := 0; i < steps / 4; i++ {
 		time.Sleep(MinDelay + time.Duration(r.Int63n(int64(MaxDelay-MinDelay))))
 
-		trace(EntryProtocol)
-
 		// Entry section
+		trace(EntryProtocol)
 		choosing[id] = true
 		maxT := 0
 		for i := 0; i < NrOfProcesses; i++ {
@@ -113,8 +112,9 @@ func runProcess(id int, symbol rune) {
 		// Exit section
 		trace(ExitProtocol)
 		ticket[id] = 0
-
 		time.Sleep(MinDelay + time.Duration(r.Int63n(int64(MaxDelay-MinDelay))))
+
+		// Local section
 		trace(LocalSection)
 	}
 
