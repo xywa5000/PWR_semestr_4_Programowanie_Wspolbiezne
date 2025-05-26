@@ -84,11 +84,8 @@ procedure Dekker_Algorithm is
    task body Printer is
    begin
       -- Collect and print the traces
-
       for I in 0 .. Nr_Of_Processes - 1 loop
-         -- range for TESTS !!!
          accept Report (Traces : Traces_Sequence_Type) do
-            -- Put_Line("I = " & I'Image );
             Print_Traces (Traces);
          end Report;
       end loop;
@@ -106,17 +103,12 @@ procedure Dekker_Algorithm is
       for I in Process_State'Range loop
          Ada.Text_IO.Put (I'Image & ";");
       end loop;
-      Ada.Text_IO.Put_Line
-        ("EXTRA_LABEL;"); -- Place labels with extra info here (e.g. "MAX_TICKET=...;" for Backery).
-
+      Ada.Text_IO.Put_Line ("EXTRA_LABEL;");
    end Printer;
 
    -- Shared variables for Dekker's algorithm
-   turn : Integer range 0 .. Nr_Of_Processes - 1 :=
-     0; -- Indicates whose turn it is to enter the critical section
-   flag : array (0 .. Nr_Of_Processes - 1) of Boolean :=
-     (others =>
-        False); -- Indicates if a process wants to enter the critical section
+   turn : Integer range 0 .. Nr_Of_Processes - 1 := 0;
+   flag : array (0 .. Nr_Of_Processes - 1) of Boolean := (others => False);
 
    -- Processes
    type Process_Type is record
@@ -175,20 +167,18 @@ procedure Dekker_Algorithm is
       end Start;
 
       for Step in 0 .. Nr_of_Steps / 4 - 1 loop
-         -- TEST !!!
          -- LOCAL_SECTION - start
          delay Min_Delay + (Max_Delay - Min_Delay) * Duration (Random (G));
          -- LOCAL_SECTION - end
 
-         Change_State (Entry_Protocol); -- starting ENTRY_PROTOCOL
-         -- Ada.Text_IO.Put_Line("Task " & Integer'Image(Process.Id) & ": Entering protocol, flag(" & Integer'Image(Process.Id) & ") := True, turn = " & Integer'Image(turn));
+         -- ENTRY_PROTOCOL - start
+         Change_State (Entry_Protocol);
          flag (Process.Id) := True;
 
          loop
             while flag (1 - Process.Id) loop
                if turn /= Process.Id then
                   flag (Process.Id) := False;
-                  -- czekamy aż nasza kolej
                   while turn /= Process.Id loop
                      delay Min_Delay / 2.0;
                   end loop;
@@ -197,20 +187,20 @@ procedure Dekker_Algorithm is
             end loop;
             exit;
          end loop;
-
-         Change_State (Critical_Section); -- starting CRITICAL_SECTION
-         -- Ada.Text_IO.Put_Line("Task " & Integer'Image(Process.Id) & ": Entering critical section");
+         -- ENTRY_PROTOCOL - end
 
          -- CRITICAL_SECTION - start
+         Change_State (Critical_Section);
          delay Min_Delay + (Max_Delay - Min_Delay) * Duration (Random (G));
          -- CRITICAL_SECTION - end
 
-         Change_State (Exit_Protocol); -- starting EXIT_PROTOCOL
-         -- Ada.Text_IO.Put_Line("Task " & Integer'Image(Process.Id) & ": Exiting critical section, setting flag(" & Integer'Image(Process.Id) & ") := False and turn := " & Integer'Image(1 - Process.Id));
+         -- EXIT_PROTOCOL - start
+         Change_State (Exit_Protocol);
          flag (Process.Id) := False;
          turn := 1 - Process.Id;
+         -- EXIT_PROTOCOL - end
 
-         Change_State (Local_Section); -- starting LOCAL_SECTION
+         Change_State (Local_Section);
       end loop;
 
       Printer.Report (Traces);
@@ -223,7 +213,7 @@ procedure Dekker_Algorithm is
 begin
    -- init traveler tasks
    for I in Process_Tasks'Range loop
-      Process_Tasks (I).Init (I, Seeds (I + 1), Symbol); -- Seeds(I+1)
+      Process_Tasks (I).Init (I, Seeds (I + 1), Symbol);
       Symbol := Character'Succ (Symbol);
    end loop;
 

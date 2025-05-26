@@ -1,245 +1,265 @@
-with Ada.Text_IO; use Ada.Text_IO;
+with Ada.Text_IO;               use Ada.Text_IO;
 with Ada.Numerics.Float_Random; use Ada.Numerics.Float_Random;
-with Random_Seeds; use Random_Seeds;
-with Ada.Real_Time; use Ada.Real_Time;
-with System.Atomic_Counters;
+with Random_Seeds;              use Random_Seeds;
+with Ada.Real_Time;             use Ada.Real_Time;
 
 procedure Bakery_Algorithm is
 
-  -- Stałe konfiguracyjne
-  Nr_Of_Processes : constant Integer := 15;
-  Min_Steps : constant Integer := 50;
-  Max_Steps : constant Integer := 100;
-  Min_Delay : constant Duration := 0.01;
-  Max_Delay : constant Duration := 0.05;
+   -- Processes
+   Nr_Of_Processes : constant Integer := 15;
 
-  -- Definicja stanów procesu
-  type Process_State is (
-    Local_Section,
-    Entry_Protocol,
-    Critical_Section,
-    Exit_Protocol
-  );
+   Min_Steps : constant Integer := 50;
+   Max_Steps : constant Integer := 100;
 
-  -- Wymiary tablicy wyświetlania
-  Board_Width  : constant Integer := Nr_Of_Processes;
-  Board_Height : constant Integer := Process_State'Pos(Process_State'Last) + 1;
+   Min_Delay : constant Duration := 0.01;
+   Max_Delay : constant Duration := 0.05;
 
-  -- Pomiar czasu rozpoczęcia
-  Start_Time : Time := Clock;
+   -- States of a Process
+   type Process_State is
+     (Local_Section, Entry_Protocol, Critical_Section, Exit_Protocol);
 
-  -- Ziarna losowości dla każdego procesu
-  Seeds : Seed_Array_Type(1..Nr_Of_Processes) := Make_Seeds(Nr_Of_Processes);
+   -- 2D Board display board
+   Board_Width  : constant Integer := Nr_Of_Processes;
+   Board_Height : constant Integer :=
+     Process_State'Pos (Process_State'Last) + 1;
 
-  -- Pozycja procesu na planszy
-  type Position_Type is record
-    X: Integer range 0 .. Board_Width - 1;
-    Y: Integer range 0 .. Board_Height - 1;
-  end record;
+   -- Timing
+   Start_Time : Time := Clock; -- global starting time
 
-  -- Struktura pojedynczego śladu
-  type Trace_Type is record
-    Time_Stamp: Duration;
-    Id : Integer;
-    Position: Position_Type;
-    Symbol: Character;
-  end record;
+   -- Random seeds for the tasks' random number generators
+   Seeds : Seed_Array_Type (1 .. Nr_Of_Processes) :=
+     Make_Seeds (Nr_Of_Processes);
 
-  -- Tablica śladów
-  type Trace_Array_Type is array(0 .. Max_Steps) of Trace_Type;
+   -- Types, procedures and functions
 
-  -- Sekwencja śladów
-  type Traces_Sequence_Type is record
-    Last: Integer := -1;
-    Trace_Array: Trace_Array_Type;
-  end record;
+   -- Positions on the board
+   type Position_Type is record
+      X : Integer range 0 .. Board_Width - 1;
+      Y : Integer range 0 .. Board_Height - 1;
+   end record;
 
-  -- Procedura wyświetlania pojedynczego śladu
-  procedure Print_Trace(Trace : Trace_Type) is
-    Symbol : String := ( ' ', Trace.Symbol );
-  begin
-    Put_Line(Duration'Image(Trace.Time_Stamp) & " " &
-             Integer'Image(Trace.Id) & " " &
-             Integer'Image(Trace.Position.X) & " " &
-             Integer'Image(Trace.Position.Y) & " " &
-             (' ', Trace.Symbol));
-  end Print_Trace;
+   -- traces of Processes
+   type Trace_Type is record
+      Time_Stamp : Duration;
+      Id         : Integer;
+      Position   : Position_Type;
+      Symbol     : Character;
+   end record;
 
-  -- Procedura wyświetlania całej sekwencji śladów
-  procedure Print_Traces(Traces : Traces_Sequence_Type) is
-  begin
-    for I in 0 .. Traces.Last loop
-      Print_Trace(Traces.Trace_Array(I));
-    end loop;
-  end Print_Traces;
+   type Trace_Array_Type is array (0 .. Max_Steps) of Trace_Type;
 
-  -- Obiekt chroniony do przechowywania maksymalnego biletu
-  protected Ticket_Monitor is
-    procedure Update(Max : Integer);
-    function Get return Integer;
-  private
-    Global_Max : Integer := 0;
-  end Ticket_Monitor;
+   type Traces_Sequence_Type is record
+      Last        : Integer := -1;
+      Trace_Array : Trace_Array_Type;
+   end record;
 
-  protected body Ticket_Monitor is
-    procedure Update(Max : Integer) is
-    begin
-      if Max > Global_Max then
-        Global_Max := Max;
-      end if;
-    end Update;
+   procedure Print_Trace (Trace : Trace_Type) is
+      Symbol : String := (' ', Trace.Symbol);
+   begin
+      Put_Line
+        (Duration'Image (Trace.Time_Stamp)
+         & " "
+         & Integer'Image (Trace.Id)
+         & " "
+         & Integer'Image (Trace.Position.X)
+         & " "
+         & Integer'Image (Trace.Position.Y)
+         & " "
+         & (' ', Trace.Symbol));
+   end Print_Trace;
 
-    function Get return Integer is
-    begin
-      return Global_Max;
-    end Get;
-  end Ticket_Monitor;
-
-  -- Proces drukarki do raportowania
-  task Printer is
-    entry Report(Traces : Traces_Sequence_Type);
-  end Printer;
-
-  task body Printer is
-  begin
-    for I in 1 .. Nr_Of_Processes loop
-      accept Report(Traces : Traces_Sequence_Type) do
-        Print_Traces(Traces);
-      end Report;
-    end loop;
-
-    -- Linia metadanych do skryptu wyświetlania
-    Put("-1 " &
-        Integer'Image(Nr_Of_Processes) & " " &
-        Integer'Image(Board_Width) & " " &
-        Integer'Image(Board_Height) & " ");
-    for I in Process_State'Range loop
-      Put(I'Image & ";");
-    end loop;
-    Put_Line("MAX_TICKET=" & Integer'Image(Ticket_Monitor.Get) & ";");
-  end Printer;
-
-  -- Struktura procesu
-  type Process_Type is record
-    Id: Integer;
-    Symbol: Character;
-    Position: Position_Type;
-  end record;
-
-  -- Typ zadania procesu
-  task type Process_Task_Type is
-    entry Init(Id: Integer; Seed: Integer; Symbol: Character);
-    entry Start;
-  end Process_Task_Type;
-
-  -- Tablice współdzielone dla algorytmu piekarnianego
-  Choosing : array(0 .. Nr_Of_Processes-1) of Boolean := (others => False);
-  Ticket   : array(0 .. Nr_Of_Processes-1) of Integer := (others => 0);
-
-  -- Ciało zadania procesu
-  task body Process_Task_Type is
-    G : Generator;
-    Process : Process_Type;
-    Time_Stamp : Duration;
-    Nr_of_Steps: Integer;
-    Traces: Traces_Sequence_Type;
-    Local_Max_Ticket : Integer := 0;
-
-    procedure Store_Trace is
-    begin
-      Traces.Last := Traces.Last + 1;
-      Traces.Trace_Array(Traces.Last) := (
-        Time_Stamp => Time_Stamp,
-        Id => Process.Id,
-        Position => Process.Position,
-        Symbol => Process.Symbol);
-    end Store_Trace;
-
-    procedure Change_State(State: Process_State) is
-    begin
-      Time_Stamp := To_Duration(Clock - Start_Time);
-      Process.Position.Y := Process_State'Pos(State);
-      Store_Trace;
-    end Change_State;
-
-    -- Wejście do sekcji krytycznej
-    procedure Entry_Protocol is
-      Max_Ticket : Integer := 0;
-    begin
-      Choosing(Process.Id) := True;
-      for I in Ticket'Range loop
-        if Ticket(I) > Max_Ticket then
-          Max_Ticket := Ticket(I);
-        end if;
+   procedure Print_Traces (Traces : Traces_Sequence_Type) is
+   begin
+      for I in 0 .. Traces.Last loop
+         Print_Trace (Traces.Trace_Array (I));
       end loop;
-      Ticket(Process.Id) := Max_Ticket + 1;
-      Local_Max_Ticket := Integer'Max(Local_Max_Ticket, Ticket(Process.Id));
-      Choosing(Process.Id) := False;
+   end Print_Traces;
 
-      for J in 0 .. Nr_Of_Processes - 1 loop
-        if J /= Process.Id then
-          while Choosing(J) loop
-            null; -- busy wait
-          end loop;
-          loop
-            exit when Ticket(J) = 0 or else
-              Ticket(J) > Ticket(Process.Id) or else
-              (Ticket(J) = Ticket(Process.Id) and then J > Process.Id);
-          end loop;
-        end if;
+   protected Ticket_Monitor is
+      procedure Update (Max : Integer);
+      function Get return Integer;
+   private
+      Global_Max : Integer := 0;
+   end Ticket_Monitor;
+
+   protected body Ticket_Monitor is
+      procedure Update (Max : Integer) is
+      begin
+         if Max > Global_Max then
+            Global_Max := Max;
+         end if;
+      end Update;
+
+      function Get return Integer is
+      begin
+         return Global_Max;
+      end Get;
+   end Ticket_Monitor;
+
+   -- task Printer collects and prints reports of traces and the line with the parameters
+   task Printer is
+      entry Report (Traces : Traces_Sequence_Type);
+   end Printer;
+
+   task body Printer is
+   begin
+      -- Collect and print the traces
+      for I in 1 .. Nr_Of_Processes loop
+         accept Report (Traces : Traces_Sequence_Type) do
+            Print_Traces (Traces);
+         end Report;
       end loop;
-    end Entry_Protocol;
 
-    -- Wyjście z sekcji krytycznej
-    procedure Exit_Protocol is
-    begin
-      Ticket(Process.Id) := 0;
-      delay Min_Delay + (Max_Delay - Min_Delay) * Duration(Random(G));
-    end Exit_Protocol;
+      -- Print the line with the parameters needed for display script:
 
-  begin
-    accept Init(Id: Integer; Seed: Integer; Symbol: Character) do
-      Reset(G, Seed);
-      Process.Id := Id;
-      Process.Symbol := Symbol;
-      Process.Position := (X => Id, Y => Process_State'Pos(Local_Section));
-      Nr_of_Steps := Min_Steps + Integer(Float(Max_Steps - Min_Steps) * Random(G));
-      Time_Stamp := To_Duration(Clock - Start_Time);
-      Store_Trace;
-    end Init;
+      Put
+        ("-1 "
+         & Integer'Image (Nr_Of_Processes)
+         & " "
+         & Integer'Image (Board_Width)
+         & " "
+         & Integer'Image (Board_Height)
+         & " ");
+      for I in Process_State'Range loop
+         Put (I'Image & ";");
+      end loop;
+      Put_Line ("MAX_TICKET=" & Integer'Image (Ticket_Monitor.Get) & ";");
+   end Printer;
 
-    accept Start do
-      null;
-    end Start;
+   -- Processes
+   type Process_Type is record
+      Id       : Integer;
+      Symbol   : Character;
+      Position : Position_Type;
+   end record;
 
-    for Step in 0 .. Nr_of_Steps/4 - 1 loop
-      delay Min_Delay + (Max_Delay - Min_Delay) * Duration(Random(G));
-      Change_State(Entry_Protocol);
-      Entry_Protocol;
+   task type Process_Task_Type is
+      entry Init (Id : Integer; Seed : Integer; Symbol : Character);
+      entry Start;
+   end Process_Task_Type;
 
-      Change_State(Critical_Section);
-      delay Min_Delay + (Max_Delay - Min_Delay) * Duration(Random(G));
+   -- Shared variables for Bakery algorithm
+   Choosing : array (0 .. Nr_Of_Processes - 1) of Boolean := (others => False);
+   Ticket   : array (0 .. Nr_Of_Processes - 1) of Integer := (others => 0);
 
-      Change_State(Exit_Protocol);
-      Exit_Protocol;
-      Change_State(Local_Section);
-    end loop;
+   task body Process_Task_Type is
+      G                : Generator;
+      Process          : Process_Type;
+      Time_Stamp       : Duration;
+      Nr_of_Steps      : Integer;
+      Traces           : Traces_Sequence_Type;
+      Local_Max_Ticket : Integer := 0;
 
-    Ticket_Monitor.Update(Local_Max_Ticket);
-    Printer.Report(Traces);
-  end Process_Task_Type;
+      procedure Store_Trace is
+      begin
+         Traces.Last := Traces.Last + 1;
+         Traces.Trace_Array (Traces.Last) :=
+           (Time_Stamp => Time_Stamp,
+            Id         => Process.Id,
+            Position   => Process.Position,
+            Symbol     => Process.Symbol);
+      end Store_Trace;
 
-  -- Uruchomienie zadań procesów
-  Process_Tasks : array(0 .. Nr_Of_Processes-1) of Process_Task_Type;
-  Symbol : Character := 'A';
+      procedure Change_State (State : Process_State) is
+      begin
+         Time_Stamp := To_Duration (Clock - Start_Time);
+         Process.Position.Y := Process_State'Pos (State);
+         Store_Trace;
+      end Change_State;
+
+      procedure Entry_Protocol is
+         Max_Ticket : Integer := 0;
+      begin
+         Choosing (Process.Id) := True;
+         for I in Ticket'Range loop
+            if Ticket (I) > Max_Ticket then
+               Max_Ticket := Ticket (I);
+            end if;
+         end loop;
+         Ticket (Process.Id) := Max_Ticket + 1;
+         Local_Max_Ticket :=
+           Integer'Max (Local_Max_Ticket, Ticket (Process.Id));
+         Choosing (Process.Id) := False;
+
+         for J in 0 .. Nr_Of_Processes - 1 loop
+            if J /= Process.Id then
+               while Choosing (J) loop
+                  null;
+               end loop;
+               loop
+                  exit when
+                    Ticket (J) = 0
+                    or else Ticket (J) > Ticket (Process.Id)
+                    or else (Ticket (J) = Ticket (Process.Id)
+                             and then J > Process.Id);
+               end loop;
+            end if;
+         end loop;
+      end Entry_Protocol;
+
+      procedure Exit_Protocol is
+      begin
+         Ticket (Process.Id) := 0;
+         delay Min_Delay + (Max_Delay - Min_Delay) * Duration (Random (G));
+      end Exit_Protocol;
+
+   begin
+      accept Init (Id : Integer; Seed : Integer; Symbol : Character) do
+         Reset (G, Seed);
+         Process.Id := Id;
+         Process.Symbol := Symbol;
+         Process.Position := (X => Id, Y => Process_State'Pos (Local_Section));
+         Nr_of_Steps :=
+           Min_Steps + Integer (Float (Max_Steps - Min_Steps) * Random (G));
+         Time_Stamp := To_Duration (Clock - Start_Time);
+         Store_Trace;
+      end Init;
+
+      accept Start do
+         null;
+      end Start;
+
+      for Step in 0 .. Nr_of_Steps / 4 - 1 loop
+         -- LOCAL_SECTION - start
+         delay Min_Delay + (Max_Delay - Min_Delay) * Duration (Random (G));
+         -- LOCAL_SECTION - end
+
+         -- ENTRY_PROTOCOL - start
+         Change_State (Entry_Protocol);
+         Entry_Protocol;
+         -- ENTRY_PROTOCOL - end
+         
+         -- CRITICAL_SECTION - start
+         Change_State (Critical_Section);
+         delay Min_Delay + (Max_Delay - Min_Delay) * Duration (Random (G));
+         -- CRITICAL_SECTION - end
+
+         -- EXIT_PROTOCOL - start
+         Change_State (Exit_Protocol);
+         Exit_Protocol;
+         -- EXIT_PROTOCOL - end
+
+         Change_State (Local_Section);
+      end loop;
+
+      Ticket_Monitor.Update (Local_Max_Ticket);
+      Printer.Report (Traces);
+   end Process_Task_Type;
+
+   -- local for main task
+   Process_Tasks : array (0 .. Nr_Of_Processes - 1) of Process_Task_Type;
+   Symbol        : Character := 'A';
 
 begin
-  for I in Process_Tasks'Range loop
-    Process_Tasks(I).Init(I, Seeds(I+1), Symbol);
-    Symbol := Character'Succ(Symbol);
-  end loop;
+   -- init traveler tasks
+   for I in Process_Tasks'Range loop
+      Process_Tasks (I).Init (I, Seeds (I + 1), Symbol);
+      Symbol := Character'Succ (Symbol);
+   end loop;
 
-  for I in Process_Tasks'Range loop
-    Process_Tasks(I).Start;
-  end loop;
+   -- start traveler tasks
+   for I in Process_Tasks'Range loop
+      Process_Tasks (I).Start;
+   end loop;
+   
 end Bakery_Algorithm;
