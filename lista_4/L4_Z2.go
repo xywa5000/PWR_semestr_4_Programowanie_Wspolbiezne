@@ -9,8 +9,8 @@ import (
 
 const (
 	NrOfProcesses = 15
-	MinSteps      = 50
-	MaxSteps      = 100
+	MinSteps      = 5
+	MaxSteps      = 10
 	MinDelay      = 10 * time.Millisecond
 	MaxDelay      = 50 * time.Millisecond
 )
@@ -18,13 +18,13 @@ const (
 type ProcessState int
 
 const (
-	LocalSection    ProcessState = iota // f[i] = 0 (implicitly, when not in protocol)
-	EntryProtocol_1                     // f[i] = 1 (Standing outside waiting room)
-	EntryProtocol_2                     // f[i] = 2 (Waiting for other processes to enter)
-	EntryProtocol_3                     // f[i] = 3 (Standing in doorway)
-	EntryProtocol_4                     // f[i] = 4 (The door is closed)
-	CriticalSection                     // In the critical section
-	ExitProtocol                        // In the exit protocol
+	LocalSection      ProcessState = iota // f[i] = 0 (implicitly, when not in protocol)
+	EntryProtocol_1                       // f[i] = 1 (Standing outside waiting room)
+	EntryProtocol_2                       // f[i] = 2 (Waiting for other processes to enter)
+	EntryProtocol_3                       // f[i] = 3 (Standing in doorway)
+	EntryProtocol_4                       // f[i] = 4 (The door is closed)
+	CriticalSection                       // In the critical section
+	ExitProtocol                          // In the exit protocol
 )
 
 var stateNames = []string{
@@ -37,10 +37,14 @@ var stateNames = []string{
 	"Exit_Protocol",
 }
 
-// flag represents the state of each process, as per Szymański's algorithm.
-// Now using a regular int32 array, protected by a mutex.
-var flag [NrOfProcesses]int32
-var flagMutex sync.Mutex // Mutex to protect access to the 'flag' array
+// ProcessFlag encapsulates the flag and its mutex for each process.
+type ProcessFlag struct {
+	value int32
+	mu    sync.Mutex
+}
+
+// flags is now a slice of ProcessFlag, each with its own mutex.
+var flags [NrOfProcesses]ProcessFlag
 
 var wg sync.WaitGroup
 var startTime time.Time
@@ -79,9 +83,10 @@ func runProcess(id int, symbol rune) {
 			Position:  pos,
 			Symbol:    symbol,
 		}
-		flagMutex.Lock()
-		flag[id] = flagValue
-		flagMutex.Unlock()
+		// Lock only the specific process's flag
+		flags[id].mu.Lock()
+		flags[id].value = flagValue
+		flags[id].mu.Unlock()
 		printTrace(t)
 	}
 
@@ -94,18 +99,20 @@ func runProcess(id int, symbol rune) {
 
 		for {
 			allClear := true
-			flagMutex.Lock() // Acquire lock to read all flags
+			// Iterate and lock each flag individually for reading
 			for j := 0; j < NrOfProcesses; j++ {
 				if j == id {
 					continue
 				}
-				val := flag[j]
+				flags[j].mu.Lock() // Lock j's flag
+				val := flags[j].value
+				flags[j].mu.Unlock() // Unlock j's flag
+
 				if val != 0 && val != 1 && val != 2 {
 					allClear = false
 					break
 				}
 			}
-			flagMutex.Unlock() // Release lock
 			if allClear {
 				break
 			}
@@ -115,33 +122,39 @@ func runProcess(id int, symbol rune) {
 		trace(EntryProtocol_3, 3)
 
 		anyFlagOne := false
-		flagMutex.Lock() // Acquire lock to read all flags
+		// Iterate and lock each flag individually for reading
 		for j := 0; j < NrOfProcesses; j++ {
 			if j == id {
 				continue
 			}
-			if flag[j] == 1 {
+			flags[j].mu.Lock() // Lock j's flag
+			if flags[j].value == 1 {
 				anyFlagOne = true
+			}
+			flags[j].mu.Unlock() // Unlock j's flag
+			if anyFlagOne {      // Break early if condition met
 				break
 			}
 		}
-		flagMutex.Unlock() // Release lock
 
 		if anyFlagOne {
 			trace(EntryProtocol_2, 2)
 			for {
 				anyFlagFour := false
-				flagMutex.Lock() // Acquire lock to read all flags
+				// Iterate and lock each flag individually for reading
 				for j := 0; j < NrOfProcesses; j++ {
 					if j == id {
 						continue
 					}
-					if flag[j] == 4 {
+					flags[j].mu.Lock() // Lock j's flag
+					if flags[j].value == 4 {
 						anyFlagFour = true
+					}
+					flags[j].mu.Unlock() // Unlock j's flag
+					if anyFlagFour {     // Break early if condition met
 						break
 					}
 				}
-				flagMutex.Unlock() // Release lock
 				if anyFlagFour {
 					break
 				}
@@ -153,15 +166,16 @@ func runProcess(id int, symbol rune) {
 
 		for {
 			allLowerClear := true
-			flagMutex.Lock() // Acquire lock to read all flags
+			// Iterate and lock each flag individually for reading
 			for j := 0; j < id; j++ {
-				val := flag[j]
+				flags[j].mu.Lock() // Lock j's flag
+				val := flags[j].value
+				flags[j].mu.Unlock() // Unlock j's flag
 				if val != 0 && val != 1 {
 					allLowerClear = false
 					break
 				}
 			}
-			flagMutex.Unlock() // Release lock
 			if allLowerClear {
 				break
 			}
@@ -173,19 +187,20 @@ func runProcess(id int, symbol rune) {
 		time.Sleep(MinDelay + time.Duration(r.Int63n(int64(MaxDelay-MinDelay))))
 
 		// Exit Protocol
-		trace(ExitProtocol, 4) 
+		trace(ExitProtocol, 4)
 
 		for {
 			allHigherClear := true
-			flagMutex.Lock() // Acquire lock to read all flags
+			// Iterate and lock each flag individually for reading
 			for j := id + 1; j < NrOfProcesses; j++ {
-				val := flag[j]
+				flags[j].mu.Lock() // Lock j's flag
+				val := flags[j].value
+				flags[j].mu.Unlock() // Unlock j's flag
 				if val != 0 && val != 1 && val != 4 {
 					allHigherClear = false
 					break
 				}
 			}
-			flagMutex.Unlock() // Release lock
 			if allHigherClear {
 				break
 			}
@@ -199,11 +214,11 @@ func runProcess(id int, symbol rune) {
 func main() {
 	startTime = time.Now()
 
-	flagMutex.Lock() // Protect initialization of flags
+	// Initialize each ProcessFlag's value; no need for a global lock here
 	for i := 0; i < NrOfProcesses; i++ {
-		flag[i] = 0
+		flags[i].value = 0
+		// Each flag already has its own mutex, no explicit initialization needed for the mutex itself
 	}
-	flagMutex.Unlock()
 
 	symbol := 'A'
 	for i := 0; i < NrOfProcesses; i++ {
