@@ -15,8 +15,6 @@ const (
 	MaxDelay      = 50 * time.Millisecond
 )
 
-// ProcessState represents the different states a process can be in,
-// corresponding to Szymański's algorithm and its entry/exit protocols.
 type ProcessState int
 
 const (
@@ -68,7 +66,6 @@ func printTrace(t Trace) {
 	fmt.Printf("%.6f %2d %2d %2d %c\n", t.Timestamp, t.ID, t.Position.X, t.Position.Y, t.Symbol)
 }
 
-// runProcess simulates a single process executing Szymański's algorithm.
 func runProcess(id int, symbol rune) {
 	defer wg.Done()
 	r := rand.New(rand.NewSource(time.Now().UnixNano() + int64(id)))
@@ -82,7 +79,6 @@ func runProcess(id int, symbol rune) {
 			Position:  pos,
 			Symbol:    symbol,
 		}
-		// Update the flag value for the process using the mutex
 		flagMutex.Lock()
 		flag[id] = flagValue
 		flagMutex.Unlock()
@@ -94,11 +90,8 @@ func runProcess(id int, symbol rune) {
 		time.Sleep(MinDelay + time.Duration(r.Int63n(int64(MaxDelay-MinDelay))))
 		trace(LocalSection, 0) // Implicitly 0 when in Local Section
 
-		// Entry Protocol
-		// flag[self] <- 1 (Standing outside waiting room)
 		trace(EntryProtocol_1, 1)
 
-		// await(all flag[1..N] ∈ {0, 1, 2}) (Wait for open door)
 		for {
 			allClear := true
 			flagMutex.Lock() // Acquire lock to read all flags
@@ -119,10 +112,8 @@ func runProcess(id int, symbol rune) {
 			time.Sleep(MinDelay / 2) // Small delay to prevent busy-waiting too aggressively
 		}
 
-		// flag[self] <- 3 (Standing in doorway)
 		trace(EntryProtocol_3, 3)
 
-		// if any flag[1..N] = 1: (Another process is waiting to enter)
 		anyFlagOne := false
 		flagMutex.Lock() // Acquire lock to read all flags
 		for j := 0; j < NrOfProcesses; j++ {
@@ -137,9 +128,7 @@ func runProcess(id int, symbol rune) {
 		flagMutex.Unlock() // Release lock
 
 		if anyFlagOne {
-			// flag[self] <- 2 (Waiting for other processes to enter)
 			trace(EntryProtocol_2, 2)
-			// await(any flag[1..N] = 4) (Wait for a process to enter and close the door)
 			for {
 				anyFlagFour := false
 				flagMutex.Lock() // Acquire lock to read all flags
@@ -160,10 +149,8 @@ func runProcess(id int, symbol rune) {
 			}
 		}
 
-		// flag[self] <- 4 (The door is closed)
 		trace(EntryProtocol_4, 4)
 
-		// await(all flag[1..self-1] ∈ {0, 1}) (Wait for everyone of lower ID to finish exit protocol)
 		for {
 			allLowerClear := true
 			flagMutex.Lock() // Acquire lock to read all flags
@@ -186,9 +173,8 @@ func runProcess(id int, symbol rune) {
 		time.Sleep(MinDelay + time.Duration(r.Int63n(int64(MaxDelay-MinDelay))))
 
 		// Exit Protocol
-		trace(ExitProtocol, 4) // Flag is still 4 during exit protocol
-		// await(all flag[self+1..N] ∈ {0, 1, 4})
-		// Ensure everyone in the waiting room has realized that the door is supposed to be closed
+		trace(ExitProtocol, 4) 
+
 		for {
 			allHigherClear := true
 			flagMutex.Lock() // Acquire lock to read all flags
@@ -206,15 +192,13 @@ func runProcess(id int, symbol rune) {
 			time.Sleep(MinDelay / 2) // Small delay
 		}
 
-		// flag[self] <- 0 (Leave. Reopen door if nobody is still in the waiting room)
-		trace(LocalSection, 0) // Returning to Local Section, flag implicitly 0
+		trace(LocalSection, 0)
 	}
 }
 
 func main() {
 	startTime = time.Now()
 
-	// Initialize all flags to 0 (LocalSection)
 	flagMutex.Lock() // Protect initialization of flags
 	for i := 0; i < NrOfProcesses; i++ {
 		flag[i] = 0
@@ -230,10 +214,9 @@ func main() {
 
 	wg.Wait()
 
-	// Print final metadata line for visualization tools
-	fmt.Printf("-1 %d %d %d ", NrOfProcesses, NrOfProcesses, len(stateNames)) // 0 for MAX_TICKET as it's not applicable here
+	fmt.Printf("-1 %d %d %d ", NrOfProcesses, NrOfProcesses, len(stateNames))
 	for _, name := range stateNames {
 		fmt.Printf("%s;", name)
 	}
-	fmt.Printf("\n") // Newline for cleaner output
+	fmt.Printf("\n")
 }
