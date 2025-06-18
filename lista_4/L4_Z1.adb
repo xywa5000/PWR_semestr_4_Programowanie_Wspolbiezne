@@ -84,7 +84,7 @@ procedure Mutex_Template is
       end loop;
    end Print_Traces;
 
-   -- Protected Object for managing shared flags (equivalent to a mutex for the flags array)
+   -- Protected Object for managing shared fl
    protected Flags_Manager is
       function Get_Flag(Id : Integer) return Flag_Value_Type;
       procedure Set_Flag(Id : Integer; Value : Flag_Value_Type);
@@ -93,7 +93,7 @@ procedure Mutex_Template is
       function All_Greater_Id_Match_Any_Of(Current_Id : Integer; Allowed_Values : Flag_Value_Set_Type) return Boolean;
       function Any_Flag_Is(Value : Flag_Value_Type) return Boolean;
    private
-      Flags : Flags_Array_Type; -- Declaration without initialization here
+      Flags : Flags_Array_Type;
    end Flags_Manager;
 
    protected body Flags_Manager is
@@ -133,7 +133,6 @@ procedure Mutex_Template is
 
       function All_Less_Id_Match_Any_Of(Current_Id : Integer; Allowed_Values : Flag_Value_Set_Type) return Boolean is
       begin
-         -- Iterate through processes with IDs lower than Current_Id
          for I in 0 .. Current_Id - 1 loop
             if not Is_Value_In_Allowed(Flags(I), Allowed_Values) then
                return False;
@@ -144,8 +143,6 @@ procedure Mutex_Template is
 
       function All_Greater_Id_Match_Any_Of(Current_Id : Integer; Allowed_Values : Flag_Value_Set_Type) return Boolean is
       begin
-         -- Iterate through processes with IDs higher than Current_Id
-         -- Ensure the range is valid, especially for the last process (Current_Id = Nr_Of_Processes - 1)
          for I in Current_Id + 1 .. Flags'Last loop
              if not Is_Value_In_Allowed(Flags(I), Allowed_Values) then
                 return False;
@@ -188,11 +185,11 @@ procedure Mutex_Template is
          Integer'Image(Board_Width) & " " &
          Integer'Image(Board_Height) & " "
       );
-      -- Print state names (labels for Y-axis on the display)
+
       for I in Process_State'Range loop
-         Put(I'Image & ";"); -- Uses the Image attribute of the enumeration type
+         Put(I'Image & ";");
       end loop;
-      Put_Line("SZYMANSKI_ALGORITHM;"); -- Label for the algorithm used
+      Put_Line("SZYMANSKI_ALGORITHM;");
 
    end Printer;
 
@@ -221,9 +218,7 @@ procedure Mutex_Template is
       procedure Store_Trace is
       begin
          Traces.Last := Traces.Last + 1;
-         -- Handle potential overflow if Max_Steps * Nr_Of_States is too large
          if Traces.Last >= Traces.Trace_Array'Length then
-            -- This is a simple error handling; for production, might need dynamic arrays
             Put_Line("Warning: Trace buffer full for Process " & Integer'Image(Process.Id));
             Traces.Last := Traces.Trace_Array'Last; -- Cap at max
          end if;
@@ -254,7 +249,7 @@ procedure Mutex_Template is
       procedure Change_State(State : Process_State) is
       begin
          Time_Stamp := To_Duration(Clock - Start_Time); -- reads global clock
-         Process.Position.Y := Process_State'Pos(State); -- Update Y-coordinate to state's position
+         Process.Position.Y := Process_State'Pos(State);
          Flags_Manager.Set_Flag(Process.Id, State_To_Flag_Value(State)); -- Update global flag
          Store_Trace;
       end Change_State;
@@ -281,41 +276,31 @@ procedure Mutex_Template is
          null;
       end Start;
 
-      -- Main loop for process simulation (Szymański's Algorithm)
-      -- Changed loop bounds for a more complete simulation per process
       for Step in 0 .. Nr_of_Steps loop
          -- LOCAL_SECTION
          delay Min_Delay + (Max_Delay - Min_Delay) * Duration(Random(G));
          Change_State(Local_Section); -- Ensure flag is 0
 
-         -- ENTRY PROTOCOL (Szymański's Algorithm)
-         -- 1. flag[self] <- 1 (Standing outside waiting room)
+         -- ENTRY PROTOCOL
          Change_State(Entry_Protocol_1);
 
-         -- 2. await(all flag[j] ∈ {0, 1, 2} for all j) -- Wait for open door
          loop
             exit when Flags_Manager.All_Flags_Match_Any_Of( (0, 1, 2) );
             delay Min_Delay / 2.0; -- Small delay to prevent busy-waiting
          end loop;
 
-         -- 3. flag[self] <- 3 (Standing in doorway)
          Change_State(Entry_Protocol_3);
 
-         -- 4. if any flag[j] = 1 (for any j != self): -- Another process is waiting to enter
          if Flags_Manager.Any_Flag_Is(1) then
-            -- 5. flag[self] <- 2 (Waiting for other processes to enter)
             Change_State(Entry_Protocol_2);
-            -- 6. await(any flag[j] = 4 (for any j != self)) -- Wait for a process to enter and close the door
             loop
                exit when Flags_Manager.Any_Flag_Is(4);
                delay Min_Delay / 2.0;
             end loop;
          end if;
 
-         -- 7. flag[self] <- 4 (The door is closed)
          Change_State(Entry_Protocol_4);
 
-         -- 8. await(all flag[j] ∈ {0, 1} for all j < self) -- Wait for everyone of lower ID to finish exit protocol
          loop
             exit when Flags_Manager.All_Less_Id_Match_Any_Of(Process.Id, (0, 1));
             delay Min_Delay / 2.0;
@@ -327,15 +312,11 @@ procedure Mutex_Template is
 
          -- EXIT PROTOCOL
          Change_State(Exit_Protocol);
-         -- 9. await(all flag[j] ∈ {0, 1, 4} for all j > self)
-         -- Ensure everyone in the waiting room has realized that the door is supposed to be closed
          loop
             exit when Flags_Manager.All_Greater_Id_Match_Any_Of(Process.Id, (0, 1, 4));
             delay Min_Delay / 2.0;
          end loop;
 
-         -- 10. flag[self] <- 0 (Leave. Reopen door if nobody is still in the waiting room)
-         -- The state change to Local_Section handles setting flag to 0 implicitly.
          Change_State(Local_Section);
       end loop;
 
@@ -348,14 +329,11 @@ procedure Mutex_Template is
    Symbol        : Character := 'A';
 
 begin
-   -- Initialize all traveler tasks
    for I in Process_Tasks'Range loop
-      -- Pass ID, a unique seed, and a symbol for each process
       Process_Tasks(I).Init(I, Seeds(I + 1), Symbol);
-      Symbol := Character'Succ(Symbol); -- Increment symbol for the next process
+      Symbol := Character'Succ(Symbol);
    end loop;
 
-   -- Start all traveler tasks
    for I in Process_Tasks'Range loop
       Process_Tasks(I).Start;
    end loop;
